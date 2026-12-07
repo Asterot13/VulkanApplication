@@ -33,6 +33,16 @@ FetchContent_Declare(
 
 FetchContent_MakeAvailable(glfw)
 
+# Include microsoft GSL
+FetchContent_Declare(
+        GSL
+        GIT_REPOSITORY "https://github.com/microsoft/GSL.git"
+        GIT_TAG "v5.0.1"
+        GIT_SHALLOW TRUE
+)
+
+FetchContent_MakeAvailable(GSL)
+
 file(GLOB_RECURSE VulkanEngineSources CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/source/*.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/source/*.h"
@@ -42,6 +52,7 @@ add_executable(VulkanApp ${VulkanEngineSources})
 
 target_link_libraries(VulkanApp PRIVATE 
         Vulkan::Vulkan
+        Microsoft.GSL::GSL
         glm::glm
         glfw
 )
