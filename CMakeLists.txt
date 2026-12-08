@@ -63,3 +63,5 @@ target_include_directories(VulkanApp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/source
 target_compile_definitions(VulkanApp PRIVATE GLFW_INCLUDE_NONE)
 
 target_compile_features(VulkanApp PRIVATE cxx_std_20)
+
+target_precompile_headers(VulkanApp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/source/precompile.h")
