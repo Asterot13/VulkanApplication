@@ -7,3 +7,5 @@
 #include <string>
 #include <string_view>
 #include <glm/glm.hpp>
+#include <functional>
+#include "utilities.h"
