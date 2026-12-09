@@ -1,6 +1,6 @@
 ﻿#include <glfw_initialization.h>
 #include "GLFW/glfw3.h"
-#include "precompile.h"
+#include <precomp.h>
 
 namespace veng
 {

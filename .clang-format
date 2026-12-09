@@ -15,6 +15,7 @@ AllowShortBlocksOnASingleLine: Empty
 AllowShortFunctionsOnASingleLine: InlineOnly
 AllowShortLoopsOnASingleLine: false
 AllowShortLambdasOnASingleLine: Empty
+NamespaceIndentation: All
 
 InsertBraces: true
 ExperimentalAutoDetectBinPacking: true
