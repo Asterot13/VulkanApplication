@@ -1,14 +1,52 @@
 ﻿#include "graphics.h"
 #include "precomp.h"
 #include "utilities.h"
-#include "GLFW/glfw3.h"
 #include "glfw_window.h"
+#include <GLFW/glfw3.h>
+#include <iostream>
 
 namespace veng
 {
+    static VKAPI_ATTR VkBool32 VKAPI_CALL ValidationCallback(
+        VkDebugUtilsMessageSeverityFlagBitsEXT messageSeverity,
+        VkDebugUtilsMessageTypeFlagsEXT messageType,
+        const VkDebugUtilsMessengerCallbackDataEXT* callbackData,
+        void* UserContext)
+    {
+        if (messageSeverity >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT)
+        {
+            std::cerr << "Validation error: " << callbackData->pMessage << std::endl;
+        }
+        else
+        {
+            std::cout << "Validation message: " << callbackData->pMessage << std::endl;
+        }
+        
+        return VK_FALSE; 
+    }
+    
+    static VkDebugUtilsMessengerCreateInfoEXT GetCreateMessengerInfo()
+    {
+        VkDebugUtilsMessengerCreateInfoEXT createInfo = {};
+        createInfo.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT;
+        createInfo.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT | 
+                                     VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT |
+                                     VK_DEBUG_UTILS_MESSAGE_SEVERITY_VERBOSE_BIT_EXT;
+        createInfo.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT |
+                                 VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT;
+        
+        createInfo.pfnUserCallback = ValidationCallback;
+        createInfo.pUserData = nullptr;
+        
+        return createInfo;
+    }
+    
     Graphics::Graphics(gsl::not_null<Window*> window)
         : window_(window)
     {
+#ifndef NDEBUG
+        validationEnabled_ = true;
+#endif
         InitializeVulkan();
     }
     
@@ -27,11 +65,13 @@ namespace veng
 
     void Graphics::CreateInstance()
     {
-        gsl::span<gsl::czstring> suggestedExtensions = GetSuggestedInstanceExtensions();
-        if (!AreAllExtensionsSupported(suggestedExtensions))
+        std::array<gsl::czstring, 1> validationLayers = { "VK_LAYER_KHRONOS_validation" };
+        if (!AreAllLayersSupported(validationLayers))
         {
-            std::exit(EXIT_FAILURE);
+            validationEnabled_ = false;
         }
+        
+        std::vector<gsl::czstring> requiredExtensions = GetRequiredInstanceExtensions();
         
         VkApplicationInfo appInfo = {};
         appInfo.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
@@ -46,9 +86,21 @@ namespace veng
         instanceInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
         instanceInfo.pNext = nullptr;
         instanceInfo.pApplicationInfo = &appInfo;
-        instanceInfo.enabledExtensionCount = suggestedExtensions.size();
-        instanceInfo.ppEnabledExtensionNames = suggestedExtensions.data();
-        instanceInfo.enabledLayerCount = 0;
+        instanceInfo.enabledExtensionCount = requiredExtensions.size();
+        instanceInfo.ppEnabledExtensionNames = requiredExtensions.data();
+        
+        VkDebugUtilsMessengerCreateInfoEXT messenger_create_info = GetCreateMessengerInfo();
+        if (validationEnabled_)
+        {
+            instanceInfo.pNext = &messenger_create_info;
+            instanceInfo.enabledLayerCount = validationLayers.size();
+            instanceInfo.ppEnabledLayerNames = validationLayers.data();
+        }
+        else
+        {
+            instanceInfo.enabledLayerCount = 0;
+            instanceInfo.ppEnabledLayerNames = nullptr;
+        }
         
         VkResult result = vkCreateInstance(&instanceInfo, nullptr, &instance_);
         if (result != VK_SUCCESS)
@@ -62,6 +114,25 @@ namespace veng
         std::uint32_t glfwExtensionCount = 0;
         gsl::czstring* glfwExtensions = glfwGetRequiredInstanceExtensions(&glfwExtensionCount);
         return { glfwExtensions, glfwExtensionCount };
+    }
+
+    std::vector<gsl::czstring> Graphics::GetRequiredInstanceExtensions()
+    {
+        gsl::span<gsl::czstring> suggestedExtensions = GetSuggestedInstanceExtensions();
+        std::vector<gsl::czstring> requiredExtensions(suggestedExtensions.size());
+        std::copy(suggestedExtensions.begin(), suggestedExtensions.end(), requiredExtensions.begin());
+        
+        if (validationEnabled_)
+        {
+            requiredExtensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+        }
+        
+        if (!AreAllExtensionsSupported(requiredExtensions))
+        {
+            std::exit(EXIT_FAILURE);
+        }
+        
+        return requiredExtensions;
     }
 
     std::vector<VkExtensionProperties> Graphics::GetSupportedInstanceExtensions()
@@ -95,5 +166,36 @@ namespace veng
     {
         std::vector<VkExtensionProperties> supportedExtensions = GetSupportedInstanceExtensions();
         return std::all_of(extensions.begin(), extensions.end(), std::bind_front(IsExtensionSupported, supportedExtensions));
+    }
+
+    std::vector<VkLayerProperties> Graphics::GetSupportedValidationLayers()
+    {
+        std::uint32_t count;
+        vkEnumerateInstanceLayerProperties(&count, nullptr);
+        
+        if (count == 0)
+        {
+            return {};
+        }
+        
+        std::vector<VkLayerProperties> properties(count);
+        vkEnumerateInstanceLayerProperties(&count, properties.data());
+        return properties;
+    }
+    
+    bool LayerMatchesName(gsl::czstring name, const VkLayerProperties& properties)
+    {
+        return veng::streq(properties.layerName, name);
+    }
+    
+    bool IsLayerSupported(gsl::span<VkLayerProperties> layers, gsl::czstring name)
+    {
+        return std::ranges::any_of(layers.begin(), layers.end(), std::bind_front(LayerMatchesName, name));
+    }
+
+    bool Graphics::AreAllLayersSupported(gsl::span<gsl::czstring> layers)
+    {
+        std::vector<VkLayerProperties> supportedLayers = GetSupportedValidationLayers();
+        return std::all_of(layers.begin(), layers.end(), std::bind_front(IsLayerSupported, supportedLayers));
     }
 }
