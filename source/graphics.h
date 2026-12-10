@@ -14,6 +14,7 @@ namespace veng
         
         void InitializeVulkan();
         void CreateInstance();
+        void SetupDebugMessenger();
         std::vector<gsl::czstring> GetRequiredInstanceExtensions();
         
         static gsl::span<gsl::czstring> GetSuggestedInstanceExtensions();
@@ -24,6 +25,7 @@ namespace veng
         static bool AreAllLayersSupported(gsl::span<gsl::czstring> layers);
         
         VkInstance instance_ = nullptr;
+        VkDebugUtilsMessengerEXT debugMessenger_ = nullptr;
         gsl::not_null<Window*> window_;
         bool validationEnabled_ = false;
     };

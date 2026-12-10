@@ -43,6 +43,16 @@ FetchContent_Declare(
 
 FetchContent_MakeAvailable(GSL)
 
+# Include spdlog
+FetchContent_Declare(
+        spdlog
+        GIT_REPOSITORY "https://github.com/gabime/spdlog.git"
+        GIT_TAG "v1.17.0"
+        GIT_SHALLOW TRUE
+)
+
+FetchContent_MakeAvailable(spdlog)
+
 file(GLOB_RECURSE VulkanEngineSources CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/source/*.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/source/*.h"
@@ -54,6 +64,7 @@ target_link_libraries(VulkanApp PRIVATE
         Vulkan::Vulkan
         Microsoft.GSL::GSL
         glm::glm
+        spdlog::spdlog
         glfw
 )
 

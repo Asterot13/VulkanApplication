@@ -3,7 +3,38 @@
 #include "utilities.h"
 #include "glfw_window.h"
 #include <GLFW/glfw3.h>
-#include <iostream>
+#include <spdlog/spdlog.h>
+
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateDebugUtilsMessengerEXT(
+    VkInstance instance,
+    const VkDebugUtilsMessengerCreateInfoEXT* pCreateInfo,
+    const VkAllocationCallbacks* pAllocator,
+    VkDebugUtilsMessengerEXT* pDebugMessenger)
+{
+    PFN_vkCreateDebugUtilsMessengerEXT function = reinterpret_cast<PFN_vkCreateDebugUtilsMessengerEXT>(vkGetInstanceProcAddr(instance, "vkCreateDebugUtilsMessengerEXT"));
+    
+    if (function != nullptr)
+    {
+        return function(instance, pCreateInfo, pAllocator, pDebugMessenger);
+    }
+    else
+    {
+        return VK_ERROR_EXTENSION_NOT_PRESENT;
+    }
+};
+
+VKAPI_ATTR void VKAPI_CALL vkDestroyDebugUtilsMessengerEXT(
+    VkInstance instance,
+    VkDebugUtilsMessengerEXT pDebugMessenger,
+    const VkAllocationCallbacks* pAllocator)
+{
+    PFN_vkDestroyDebugUtilsMessengerEXT function = reinterpret_cast<PFN_vkDestroyDebugUtilsMessengerEXT>(vkGetInstanceProcAddr(instance, "vkDestroyDebugUtilsMessengerEXT"));
+    
+    if (function != nullptr)
+    {
+        return function(instance, pDebugMessenger, pAllocator);
+    }
+};
 
 namespace veng
 {
@@ -13,13 +44,13 @@ namespace veng
         const VkDebugUtilsMessengerCallbackDataEXT* callbackData,
         void* UserContext)
     {
-        if (messageSeverity >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT)
+        if (messageSeverity == VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT)
         {
-            std::cerr << "Validation error: " << callbackData->pMessage << std::endl;
+            spdlog::warn("Vulkan Validation {}", callbackData->pMessage);
         }
         else
         {
-            std::cout << "Validation message: " << callbackData->pMessage << std::endl;
+            spdlog::error("Vulkan Error {}", callbackData->pMessage);
         }
         
         return VK_FALSE; 
@@ -30,10 +61,8 @@ namespace veng
         VkDebugUtilsMessengerCreateInfoEXT createInfo = {};
         createInfo.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT;
         createInfo.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT | 
-                                     VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT |
-                                     VK_DEBUG_UTILS_MESSAGE_SEVERITY_VERBOSE_BIT_EXT;
-        createInfo.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT |
-                                 VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT;
+                                     VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
+        createInfo.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT;
         
         createInfo.pfnUserCallback = ValidationCallback;
         createInfo.pUserData = nullptr;
@@ -54,6 +83,10 @@ namespace veng
     {
         if (instance_ != nullptr)
         {
+            if (debugMessenger_ != nullptr)
+            {
+                vkDestroyDebugUtilsMessengerEXT(instance_, debugMessenger_, nullptr);
+            }
             vkDestroyInstance(instance_, nullptr);
         }
     }
@@ -61,6 +94,7 @@ namespace veng
     void Graphics::InitializeVulkan()
     {
         CreateInstance();
+        SetupDebugMessenger();
     }
 
     void Graphics::CreateInstance()
@@ -108,7 +142,23 @@ namespace veng
             std::exit(EXIT_FAILURE);
         }
     }
-    
+
+    void Graphics::SetupDebugMessenger()
+    {
+        if (!validationEnabled_)
+        {
+            return;
+        }
+        
+        VkDebugUtilsMessengerCreateInfoEXT messenger_info = GetCreateMessengerInfo();
+        VkResult result = vkCreateDebugUtilsMessengerEXT(instance_, &messenger_info, nullptr, &debugMessenger_);
+        if (result != VK_SUCCESS)
+        {
+            spdlog::error("Cannot create debug messenger!");
+            return;
+        }
+    }
+
     gsl::span<gsl::czstring> Graphics::GetSuggestedInstanceExtensions()
     {
         std::uint32_t glfwExtensionCount = 0;
