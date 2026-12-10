@@ -24,8 +24,13 @@ namespace veng
         static std::vector<VkLayerProperties> GetSupportedValidationLayers();
         static bool AreAllLayersSupported(gsl::span<gsl::czstring> layers);
         
+        void PickPhysicalDevice();
+        std::vector<VkPhysicalDevice> GetAvailablePhysicalDevices();
+        bool IsDeviceSuitable(VkPhysicalDevice device);
+        
         VkInstance instance_ = nullptr;
         VkDebugUtilsMessengerEXT debugMessenger_ = nullptr;
+        VkPhysicalDevice physicalDevice_ = nullptr;
         gsl::not_null<Window*> window_;
         bool validationEnabled_ = false;
     };

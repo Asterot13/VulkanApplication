@@ -5,6 +5,8 @@
 #include <GLFW/glfw3.h>
 #include <spdlog/spdlog.h>
 
+#pragma region VK_FUNCTION_EXT_IMPL
+
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateDebugUtilsMessengerEXT(
     VkInstance instance,
     const VkDebugUtilsMessengerCreateInfoEXT* pCreateInfo,
@@ -35,6 +37,8 @@ VKAPI_ATTR void VKAPI_CALL vkDestroyDebugUtilsMessengerEXT(
         return function(instance, pDebugMessenger, pAllocator);
     }
 };
+
+#pragma endregion 
 
 namespace veng
 {
@@ -95,6 +99,7 @@ namespace veng
     {
         CreateInstance();
         SetupDebugMessenger();
+        PickPhysicalDevice();
     }
 
     void Graphics::CreateInstance()
@@ -248,4 +253,52 @@ namespace veng
         std::vector<VkLayerProperties> supportedLayers = GetSupportedValidationLayers();
         return std::all_of(layers.begin(), layers.end(), std::bind_front(IsLayerSupported, supportedLayers));
     }
+
+#pragma region DEVICED_AND_QUEUES
+    bool Graphics::IsDeviceSuitable(VkPhysicalDevice device)
+    {
+        VkPhysicalDeviceProperties deviceProperties;
+        vkGetPhysicalDeviceProperties(device, &deviceProperties);
+        
+        VkPhysicalDeviceFeatures deviceFeatures;
+        vkGetPhysicalDeviceFeatures(device, &deviceFeatures);
+        
+        return true;
+    }
+    
+    void Graphics::PickPhysicalDevice()
+    {
+        std::vector<VkPhysicalDevice> devices = GetAvailablePhysicalDevices();
+        std::erase_if(devices, std::not_fn(std::bind_front(&Graphics::IsDeviceSuitable, this)));
+        
+        if (devices.size() == 0)
+        {
+            spdlog::error("No physical device that match the criteria!");
+            std::exit(EXIT_FAILURE);
+        }
+        
+        for (VkPhysicalDevice& device : devices)
+        {
+            VkPhysicalDeviceProperties deviceProperties;
+            vkGetPhysicalDeviceProperties(device, &deviceProperties);
+            spdlog::info("Physical device is {}", deviceProperties.deviceName);
+        }
+    }
+    
+    std::vector<VkPhysicalDevice> Graphics::GetAvailablePhysicalDevices()
+    {
+        std::uint32_t device_count;
+        vkEnumeratePhysicalDevices(instance_, &device_count, nullptr);
+        
+        if (device_count == 0)
+        {
+            return {};
+        }
+        
+        std::vector<VkPhysicalDevice> devices(device_count);
+        vkEnumeratePhysicalDevices(instance_, &device_count, devices.data());
+        
+        return devices;
+    }
+#pragma endregion
 }
