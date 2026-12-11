@@ -85,6 +85,11 @@ namespace veng
     
     Graphics::~Graphics()
     {
+        if (logicalDevice_ != nullptr)
+        {
+            vkDestroyDevice(logicalDevice_, nullptr);
+        }
+        
         if (instance_ != nullptr)
         {
             if (debugMessenger_ != nullptr)
@@ -100,6 +105,7 @@ namespace veng
         CreateInstance();
         SetupDebugMessenger();
         PickPhysicalDevice();
+        CreateLogicalDeviceAndQueues();
     }
 
     void Graphics::CreateInstance()
@@ -255,27 +261,37 @@ namespace veng
     }
 
 #pragma region DEVICED_AND_QUEUES
+    
     bool Graphics::IsDeviceSuitable(VkPhysicalDevice device)
     {
-        VkPhysicalDeviceProperties deviceProperties;
-        vkGetPhysicalDeviceProperties(device, &deviceProperties);
-        
-        VkPhysicalDeviceFeatures deviceFeatures;
-        vkGetPhysicalDeviceFeatures(device, &deviceFeatures);
-        
-        return true;
+        QueueFamilyIndices families = FindQueueFamilies(device);
+        return families.IsValid();
     }
-    
+
+    Graphics::QueueFamilyIndices Graphics::FindQueueFamilies(VkPhysicalDevice device)
+    {
+        uint32_t queueFamilyCount = 0;
+        vkGetPhysicalDeviceQueueFamilyProperties(device, &queueFamilyCount, nullptr);
+        std::vector<VkQueueFamilyProperties> queueFamilies(queueFamilyCount);
+        vkGetPhysicalDeviceQueueFamilyProperties(device, &queueFamilyCount, queueFamilies.data());
+        
+        auto graphicsFamilyIt = std::find_if(queueFamilies.begin(), queueFamilies.end(), [](const VkQueueFamilyProperties& prop)
+            {
+               return prop.queueFlags & (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_TRANSFER_BIT); 
+            });
+        
+        QueueFamilyIndices result;
+        result.graphicsFamily = graphicsFamilyIt - queueFamilies.begin();
+        return result;
+    }
+
     void Graphics::PickPhysicalDevice()
     {
         std::vector<VkPhysicalDevice> devices = GetAvailablePhysicalDevices();
         std::erase_if(devices, std::not_fn(std::bind_front(&Graphics::IsDeviceSuitable, this)));
         
-        if (devices.size() == 0)
-        {
-            spdlog::error("No physical device that match the criteria!");
-            std::exit(EXIT_FAILURE);
-        }
+        // score and order them ... you can peak GPUs rather than CPUs
+        physicalDevice_ = devices[0];
         
         for (VkPhysicalDevice& device : devices)
         {
@@ -299,6 +315,45 @@ namespace veng
         vkEnumeratePhysicalDevices(instance_, &device_count, devices.data());
         
         return devices;
+    }
+    
+    void Graphics::CreateLogicalDeviceAndQueues()
+    {
+        QueueFamilyIndices families = FindQueueFamilies(physicalDevice_);
+        
+        if (!families.IsValid())
+        {
+            spdlog::error("Physical device is empty!");
+            std::exit(EXIT_FAILURE);
+        }
+        
+        std::float_t queuePriority = 1.0f;
+        
+        VkDeviceQueueCreateInfo queueInfo = {};
+        queueInfo.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
+        queueInfo.queueFamilyIndex = families.graphicsFamily.value();
+        queueInfo.queueCount = 1;
+        queueInfo.pQueuePriorities = &queuePriority;
+        
+        VkPhysicalDeviceFeatures requiredPhysicalFeatures = {};
+        // you can set necessary features
+        
+        VkDeviceCreateInfo deviceInfo = {};
+        deviceInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
+        deviceInfo.queueCreateInfoCount = 1;
+        deviceInfo.pQueueCreateInfos = &queueInfo;
+        deviceInfo.pEnabledFeatures = &requiredPhysicalFeatures;
+        deviceInfo.enabledExtensionCount = 0;
+        deviceInfo.enabledLayerCount = 0; // deprecated
+        
+        VkResult result = vkCreateDevice(physicalDevice_, &deviceInfo, nullptr, &logicalDevice_);
+        if (result != VK_SUCCESS)
+        {
+            spdlog::error("Failed to create logical device!");
+            std::exit(EXIT_FAILURE);
+        }
+        
+        vkGetDeviceQueue(logicalDevice_, queueInfo.queueFamilyIndex, 0, &graphicsQueue_);
     }
 #pragma endregion
 }

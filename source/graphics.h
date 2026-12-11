@@ -6,6 +6,16 @@ namespace veng
     class Window;
     class Graphics final
     {
+    
+    struct QueueFamilyIndices
+    {
+        std::optional<uint32_t> graphicsFamily = std::nullopt;
+        std::optional<uint32_t> presentFamily = std::nullopt;
+        
+        bool IsValid() const { return graphicsFamily.has_value() /*&& presentFamily.has_value()*/; }
+        
+    };
+    
     public:
         Graphics(gsl::not_null<Window*> window);
         ~Graphics();
@@ -15,6 +25,7 @@ namespace veng
         void InitializeVulkan();
         void CreateInstance();
         void SetupDebugMessenger();
+        void CreateLogicalDeviceAndQueues();
         std::vector<gsl::czstring> GetRequiredInstanceExtensions();
         
         static gsl::span<gsl::czstring> GetSuggestedInstanceExtensions();
@@ -27,10 +38,13 @@ namespace veng
         void PickPhysicalDevice();
         std::vector<VkPhysicalDevice> GetAvailablePhysicalDevices();
         bool IsDeviceSuitable(VkPhysicalDevice device);
+        QueueFamilyIndices FindQueueFamilies(VkPhysicalDevice device);
         
-        VkInstance instance_ = nullptr;
-        VkDebugUtilsMessengerEXT debugMessenger_ = nullptr;
-        VkPhysicalDevice physicalDevice_ = nullptr;
+        VkInstance instance_ = VK_NULL_HANDLE;
+        VkDebugUtilsMessengerEXT debugMessenger_ = VK_NULL_HANDLE;
+        VkPhysicalDevice physicalDevice_ = VK_NULL_HANDLE;
+        VkDevice logicalDevice_ = VK_NULL_HANDLE;
+        VkQueue graphicsQueue_ = VK_NULL_HANDLE;
         gsl::not_null<Window*> window_;
         bool validationEnabled_ = false;
     };

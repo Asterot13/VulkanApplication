@@ -8,4 +8,5 @@
 #include <string_view>
 #include <glm/glm.hpp>
 #include <functional>
+#include <optional>
 #include "utilities.h"
