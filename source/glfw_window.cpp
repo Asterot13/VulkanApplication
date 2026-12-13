@@ -28,6 +28,13 @@ namespace veng
         return size;
     }
 
+    glm::ivec2 Window::GetFramebufferSize() const
+    {
+        glm::ivec2 FrameBufferSize;
+        glfwGetFramebufferSize(window_, &FrameBufferSize.x, &FrameBufferSize.y);
+        return FrameBufferSize;
+    }
+
     bool Window::ShouldClose() const
     {
         return glfwWindowShouldClose(window_);

@@ -12,9 +12,18 @@ namespace veng
         std::optional<uint32_t> graphicsFamily = std::nullopt;
         std::optional<uint32_t> presentFamily = std::nullopt;
         
-        bool IsValid() const { return graphicsFamily.has_value() /*&& presentFamily.has_value()*/; }
+        bool IsValid() const { return graphicsFamily.has_value() && presentFamily.has_value(); }
         
     };
+        
+     struct SwapChainProperties
+     {
+         VkSurfaceCapabilitiesKHR surfaceCapabilities;
+         std::vector<VkSurfaceFormatKHR> surfaceFormats;
+         std::vector<VkPresentModeKHR> presentModes;
+         
+         bool IsValid() const { return !surfaceFormats.empty() && !presentModes.empty(); }
+     };
     
     public:
         Graphics(gsl::not_null<Window*> window);
@@ -26,6 +35,9 @@ namespace veng
         void CreateInstance();
         void SetupDebugMessenger();
         void CreateLogicalDeviceAndQueues();
+        void CreateSurface();
+        void CreateSwapChain();
+        void CreateImageViews();
         std::vector<gsl::czstring> GetRequiredInstanceExtensions();
         
         static gsl::span<gsl::czstring> GetSuggestedInstanceExtensions();
@@ -38,14 +50,37 @@ namespace veng
         void PickPhysicalDevice();
         std::vector<VkPhysicalDevice> GetAvailablePhysicalDevices();
         bool IsDeviceSuitable(VkPhysicalDevice device);
+        bool AreAllDeviceExtensionsSupported(VkPhysicalDevice device);
+        std::vector<VkExtensionProperties> GetDeviceAvailableExtensions(VkPhysicalDevice device);
         QueueFamilyIndices FindQueueFamilies(VkPhysicalDevice device);
+        
+        SwapChainProperties GetSwapChainProperties(VkPhysicalDevice device);
+        VkSurfaceFormatKHR ChooseSwapSurfaceFormat(gsl::span<VkSurfaceFormatKHR> availableFormats);
+        VkPresentModeKHR ChooseSwapPresentMode(gsl::span<VkPresentModeKHR> availablePresentModes);
+        VkExtent2D ChooseSwapExtent(const VkSurfaceCapabilitiesKHR& capabilities);
+        uint32_t ChooseSwapImageCount(const VkSurfaceCapabilitiesKHR& capabilities);
         
         VkInstance instance_ = VK_NULL_HANDLE;
         VkDebugUtilsMessengerEXT debugMessenger_ = VK_NULL_HANDLE;
         VkPhysicalDevice physicalDevice_ = VK_NULL_HANDLE;
         VkDevice logicalDevice_ = VK_NULL_HANDLE;
         VkQueue graphicsQueue_ = VK_NULL_HANDLE;
+        VkQueue presentQueue_ = VK_NULL_HANDLE;
+        
+        VkSurfaceKHR surface_ = VK_NULL_HANDLE;
+        VkSwapchainKHR swapChain_ = VK_NULL_HANDLE;
+        VkSurfaceFormatKHR surfaceFormat;
+        VkPresentModeKHR presentMode;
+        VkExtent2D extent;
+        std::vector<VkImage> swapChainImages_;
+        std::vector<VkImageView> swapChainImageViews_;
+        
         gsl::not_null<Window*> window_;
         bool validationEnabled_ = false;
+        
+        std::array<gsl::czstring, 1> requiredDeviceExtensions_ = 
+        {
+            VK_KHR_SWAPCHAIN_EXTENSION_NAME
+        };
     };
 }

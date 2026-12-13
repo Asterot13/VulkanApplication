@@ -11,6 +11,7 @@ namespace veng
         ~Window();
         
         glm::ivec2 GetWindowSize() const;
+        glm::ivec2 GetFramebufferSize() const;
         bool ShouldClose() const;
         GLFWwindow* GetHandle() const;
         bool TryMoveToMonitor(std::uint16_t monitorIndex) const;

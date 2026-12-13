@@ -1,9 +1,10 @@
 ﻿#include "graphics.h"
 #include "precomp.h"
-#include "utilities.h"
-#include "glfw_window.h"
+#include <set>
 #include <GLFW/glfw3.h>
 #include <spdlog/spdlog.h>
+#include "utilities.h"
+#include "glfw_window.h"
 
 #pragma region VK_FUNCTION_EXT_IMPL
 
@@ -42,6 +43,7 @@ VKAPI_ATTR void VKAPI_CALL vkDestroyDebugUtilsMessengerEXT(
 
 namespace veng
 {
+#pragma region VK_FUNCTION_EXT_IMPL
     static VKAPI_ATTR VkBool32 VKAPI_CALL ValidationCallback(
         VkDebugUtilsMessageSeverityFlagBitsEXT messageSeverity,
         VkDebugUtilsMessageTypeFlagsEXT messageType,
@@ -73,6 +75,7 @@ namespace veng
         
         return createInfo;
     }
+#pragma endregion
     
     Graphics::Graphics(gsl::not_null<Window*> window)
         : window_(window)
@@ -85,14 +88,28 @@ namespace veng
     
     Graphics::~Graphics()
     {
-        if (logicalDevice_ != nullptr)
+        if (logicalDevice_ != VK_NULL_HANDLE)
         {
+            for (VkImageView& view : swapChainImageViews_)
+            {
+                vkDestroyImageView(logicalDevice_, view, nullptr);
+            }
+            
+            if (swapChain_ != VK_NULL_HANDLE)
+            {
+                vkDestroySwapchainKHR(logicalDevice_, swapChain_, nullptr);
+            }
+            
             vkDestroyDevice(logicalDevice_, nullptr);
         }
         
         if (instance_ != nullptr)
         {
-            if (debugMessenger_ != nullptr)
+            if (surface_ != VK_NULL_HANDLE)
+            {
+                vkDestroySurfaceKHR(instance_, surface_, nullptr);
+            }
+            if (debugMessenger_ != VK_NULL_HANDLE)
             {
                 vkDestroyDebugUtilsMessengerEXT(instance_, debugMessenger_, nullptr);
             }
@@ -104,8 +121,11 @@ namespace veng
     {
         CreateInstance();
         SetupDebugMessenger();
+        CreateSurface();
         PickPhysicalDevice();
         CreateLogicalDeviceAndQueues();
+        CreateSwapChain();
+        CreateImageViews();
     }
 
     void Graphics::CreateInstance()
@@ -170,6 +190,7 @@ namespace veng
         }
     }
 
+#pragma region VK_EXTENTIONS
     gsl::span<gsl::czstring> Graphics::GetSuggestedInstanceExtensions()
     {
         std::uint32_t glfwExtensionCount = 0;
@@ -228,7 +249,9 @@ namespace veng
         std::vector<VkExtensionProperties> supportedExtensions = GetSupportedInstanceExtensions();
         return std::all_of(extensions.begin(), extensions.end(), std::bind_front(IsExtensionSupported, supportedExtensions));
     }
+#pragma endregion 
 
+#pragma region VK_LAYERS
     std::vector<VkLayerProperties> Graphics::GetSupportedValidationLayers()
     {
         std::uint32_t count;
@@ -259,13 +282,29 @@ namespace veng
         std::vector<VkLayerProperties> supportedLayers = GetSupportedValidationLayers();
         return std::all_of(layers.begin(), layers.end(), std::bind_front(IsLayerSupported, supportedLayers));
     }
+#pragma endregion
 
 #pragma region DEVICED_AND_QUEUES
+    
+    std::vector<VkExtensionProperties> Graphics::GetDeviceAvailableExtensions(VkPhysicalDevice device)
+    {
+        uint32_t availableExtensionCount = 0;
+        vkEnumerateDeviceExtensionProperties(device, nullptr, &availableExtensionCount, nullptr);
+        std::vector<VkExtensionProperties> availableExtensions(availableExtensionCount);
+        vkEnumerateDeviceExtensionProperties(device, nullptr, &availableExtensionCount, availableExtensions.data());
+        return availableExtensions;
+    }
+    
+    bool Graphics::AreAllDeviceExtensionsSupported(VkPhysicalDevice device)
+    {
+        std::vector<VkExtensionProperties> AvailableExtensions = GetDeviceAvailableExtensions(device);
+        return std::all_of(requiredDeviceExtensions_.begin(), requiredDeviceExtensions_.end(), std::bind_front(IsExtensionSupported, AvailableExtensions));
+    }
     
     bool Graphics::IsDeviceSuitable(VkPhysicalDevice device)
     {
         QueueFamilyIndices families = FindQueueFamilies(device);
-        return families.IsValid();
+        return families.IsValid() && AreAllDeviceExtensionsSupported(device) && GetSwapChainProperties(device).IsValid();
     }
 
     Graphics::QueueFamilyIndices Graphics::FindQueueFamilies(VkPhysicalDevice device)
@@ -281,7 +320,19 @@ namespace veng
             });
         
         QueueFamilyIndices result;
-        result.graphicsFamily = graphicsFamilyIt - queueFamilies.begin();
+        result.graphicsFamily =  graphicsFamilyIt - queueFamilies.begin();
+        
+        for (uint32_t i = 0; i < queueFamilies.size(); i++)
+        {
+            VkBool32 hasPresentSupport = false;
+            vkGetPhysicalDeviceSurfaceSupportKHR(device, i, surface_, &hasPresentSupport);
+            if (hasPresentSupport)
+            {
+                result.presentFamily = i;
+                break;
+            }
+        }
+        
         return result;
     }
 
@@ -327,23 +378,30 @@ namespace veng
             std::exit(EXIT_FAILURE);
         }
         
+        std::set<std::uint32_t> queueFamilies = { families.graphicsFamily.value(), families.presentFamily.value() };
         std::float_t queuePriority = 1.0f;
         
-        VkDeviceQueueCreateInfo queueInfo = {};
-        queueInfo.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
-        queueInfo.queueFamilyIndex = families.graphicsFamily.value();
-        queueInfo.queueCount = 1;
-        queueInfo.pQueuePriorities = &queuePriority;
+        std::vector<VkDeviceQueueCreateInfo> deviceQueueCreateInfos;
+        for (std::uint32_t queueFamily : queueFamilies)
+        {
+            VkDeviceQueueCreateInfo queueInfo = {};
+            queueInfo.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
+            queueInfo.queueFamilyIndex = queueFamily;
+            queueInfo.queueCount = 1;
+            queueInfo.pQueuePriorities = &queuePriority;
+            deviceQueueCreateInfos.push_back(queueInfo);
+        }
         
         VkPhysicalDeviceFeatures requiredPhysicalFeatures = {};
         // you can set necessary features
         
         VkDeviceCreateInfo deviceInfo = {};
         deviceInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
-        deviceInfo.queueCreateInfoCount = 1;
-        deviceInfo.pQueueCreateInfos = &queueInfo;
+        deviceInfo.queueCreateInfoCount = deviceQueueCreateInfos.size();
+        deviceInfo.pQueueCreateInfos = deviceQueueCreateInfos.data();
         deviceInfo.pEnabledFeatures = &requiredPhysicalFeatures;
-        deviceInfo.enabledExtensionCount = 0;
+        deviceInfo.enabledExtensionCount = requiredDeviceExtensions_.size();
+        deviceInfo.ppEnabledExtensionNames = requiredDeviceExtensions_.data();
         deviceInfo.enabledLayerCount = 0; // deprecated
         
         VkResult result = vkCreateDevice(physicalDevice_, &deviceInfo, nullptr, &logicalDevice_);
@@ -353,7 +411,210 @@ namespace veng
             std::exit(EXIT_FAILURE);
         }
         
-        vkGetDeviceQueue(logicalDevice_, queueInfo.queueFamilyIndex, 0, &graphicsQueue_);
+        vkGetDeviceQueue(logicalDevice_, families.graphicsFamily.value(), 0, &graphicsQueue_);
+        vkGetDeviceQueue(logicalDevice_, families.presentFamily.value(), 0, &presentQueue_);
+    }
+#pragma endregion
+    
+#pragma region PRESENTATION
+    void Graphics::CreateSurface()
+    {
+        VkResult result = glfwCreateWindowSurface(instance_, window_->GetHandle(), nullptr, &surface_);
+        if (result != VK_SUCCESS)
+        {
+            spdlog::error("Failed to create window surface!");
+            std::exit(EXIT_FAILURE);
+        }
+    }
+    
+    Graphics::SwapChainProperties Graphics::GetSwapChainProperties(VkPhysicalDevice device)
+    {
+        SwapChainProperties properties;
+        
+        vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device, surface_, &properties.surfaceCapabilities);
+        
+        uint32_t formatCount;
+        vkGetPhysicalDeviceSurfaceFormatsKHR(device, surface_, &formatCount, nullptr);
+        properties.surfaceFormats.resize(formatCount);
+        vkGetPhysicalDeviceSurfaceFormatsKHR(device, surface_, &formatCount, properties.surfaceFormats.data());
+        
+        uint32_t presentModesCount;
+        vkGetPhysicalDeviceSurfacePresentModesKHR(device, surface_, &presentModesCount, nullptr);
+        properties.presentModes.resize(presentModesCount);
+        vkGetPhysicalDeviceSurfacePresentModesKHR(device, surface_, &presentModesCount, properties.presentModes.data());
+        
+        return properties;
+    }
+    
+    bool IsRgbaTypeFormat(const VkSurfaceFormatKHR& format_properties)
+    {
+        return format_properties.format == VK_FORMAT_R8G8B8A8_SRGB ||
+            format_properties.format == VK_FORMAT_B8G8R8A8_SRGB;
+    }
+    
+    bool IsSrgbColorSpace(const VkSurfaceFormatKHR& format_properties)
+    {
+        return format_properties.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+    }
+    
+    bool IsCorrectFormat(const VkSurfaceFormatKHR& format_properties)
+    {
+        return IsRgbaTypeFormat(format_properties) && IsSrgbColorSpace(format_properties);
+    }
+    
+    VkSurfaceFormatKHR Graphics::ChooseSwapSurfaceFormat(gsl::span<VkSurfaceFormatKHR> availableFormats)
+    {
+        if (availableFormats.size() == 1 && availableFormats[0].format == VK_FORMAT_UNDEFINED)
+        {
+            return { VK_FORMAT_R8G8B8A8_SRGB, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR };
+        }
+        
+        auto it = std::ranges::find_if(availableFormats, IsCorrectFormat);
+        if (it != availableFormats.end())
+        {
+            return *it;
+        }
+        
+        return availableFormats[0];
+    }
+    
+    bool IsMailboxPresentMode(const VkPresentModeKHR& mode)
+    {
+        return mode == VK_PRESENT_MODE_MAILBOX_KHR;
+    }
+    
+    VkPresentModeKHR Graphics::ChooseSwapPresentMode(gsl::span<VkPresentModeKHR> availablePresentModes)
+    {
+        if (std::ranges::any_of(availablePresentModes, IsMailboxPresentMode))
+        {
+            return VK_PRESENT_MODE_MAILBOX_KHR;
+        }
+        
+        return VK_PRESENT_MODE_FIFO_KHR;
+    }
+    
+    VkExtent2D Graphics::ChooseSwapExtent(const VkSurfaceCapabilitiesKHR& capabilities)
+    {
+        constexpr uint32_t kInvalidSize = std::numeric_limits<uint32_t>::max();
+        VkExtent2D actualExtent;
+        if (capabilities.currentExtent.width != kInvalidSize)
+        {
+            return capabilities.currentExtent;
+        }
+        else
+        {
+            glm::ivec2 size = window_->GetFramebufferSize();
+            actualExtent = 
+            {
+                static_cast<uint32_t>(size.x),
+                static_cast<uint32_t>(size.y)
+            };
+        }
+        
+        actualExtent.width = std::clamp(actualExtent.width, capabilities.minImageExtent.width, capabilities.maxImageExtent.width);
+        actualExtent.height = std::clamp(actualExtent.height, capabilities.minImageExtent.height, capabilities.maxImageExtent.height);
+        return actualExtent;
+    }
+    
+    uint32_t Graphics::ChooseSwapImageCount(const VkSurfaceCapabilitiesKHR& capabilities)
+    {
+        uint32_t actualImageCount = capabilities.minImageCount + 1;
+        if (capabilities.maxImageCount > 0 && capabilities.maxImageCount < actualImageCount)
+        {
+            actualImageCount = capabilities.maxImageCount;
+        }
+        
+        return actualImageCount;
+    }
+    
+    void Graphics::CreateSwapChain()
+    {
+        SwapChainProperties properties = GetSwapChainProperties(physicalDevice_);
+        
+        surfaceFormat = ChooseSwapSurfaceFormat(properties.surfaceFormats);
+        presentMode = ChooseSwapPresentMode(properties.presentModes);
+        extent = ChooseSwapExtent(properties.surfaceCapabilities);
+        uint32_t image_count = ChooseSwapImageCount(properties.surfaceCapabilities);
+        
+        VkSwapchainCreateInfoKHR swapChainCreateInfo = {};
+        swapChainCreateInfo.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
+        swapChainCreateInfo.surface = surface_;
+        swapChainCreateInfo.minImageCount = image_count;
+        swapChainCreateInfo.imageFormat = surfaceFormat.format;
+        swapChainCreateInfo.imageColorSpace = surfaceFormat.colorSpace;
+        swapChainCreateInfo.imageExtent = extent;
+        swapChainCreateInfo.imageArrayLayers = 1;
+        swapChainCreateInfo.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        swapChainCreateInfo.presentMode = presentMode;
+        swapChainCreateInfo.preTransform = properties.surfaceCapabilities.currentTransform;
+        swapChainCreateInfo.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+        swapChainCreateInfo.clipped = VK_TRUE;
+        swapChainCreateInfo.oldSwapchain = VK_NULL_HANDLE;
+        
+        QueueFamilyIndices indices = FindQueueFamilies(physicalDevice_);
+        
+        if (indices.graphicsFamily.value() != indices.presentFamily.value())
+        {
+            std::array<uint32_t, 2> familyIndices[] = 
+            {
+                indices.graphicsFamily.value(),
+                indices.presentFamily.value()
+            };
+            
+            swapChainCreateInfo.imageSharingMode = VK_SHARING_MODE_CONCURRENT;
+            swapChainCreateInfo.queueFamilyIndexCount = familyIndices->size();
+            swapChainCreateInfo.pQueueFamilyIndices = familyIndices->data();
+        }
+        else
+        {
+            swapChainCreateInfo.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        }
+        
+        VkResult result = vkCreateSwapchainKHR(logicalDevice_, &swapChainCreateInfo, nullptr, &swapChain_);
+        if (result != VK_SUCCESS)
+        {
+            spdlog::error("Failed to create swap chain!");
+            std::exit(EXIT_FAILURE);
+        }
+        
+        std::uint32_t actualImageCount;
+        vkGetSwapchainImagesKHR(logicalDevice_, swapChain_, &actualImageCount, nullptr);
+        swapChainImages_.resize(actualImageCount);
+        vkGetSwapchainImagesKHR(logicalDevice_, swapChain_, &actualImageCount, swapChainImages_.data());
+    }
+    
+    void Graphics::CreateImageViews()
+    {
+        swapChainImageViews_.resize(swapChainImages_.size());
+        
+        for (VkImage& image : swapChainImages_)
+        {
+            auto imageViewIt = swapChainImageViews_.begin();
+            
+            VkImageViewCreateInfo imageViewCreateInfo = {};
+            imageViewCreateInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+            imageViewCreateInfo.image = image;
+            imageViewCreateInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+            imageViewCreateInfo.format = surfaceFormat.format;
+            imageViewCreateInfo.components.r = VK_COMPONENT_SWIZZLE_IDENTITY;
+            imageViewCreateInfo.components.g = VK_COMPONENT_SWIZZLE_IDENTITY;
+            imageViewCreateInfo.components.b = VK_COMPONENT_SWIZZLE_IDENTITY;
+            imageViewCreateInfo.components.a = VK_COMPONENT_SWIZZLE_IDENTITY;
+            imageViewCreateInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+            imageViewCreateInfo.subresourceRange.baseMipLevel = 0;
+            imageViewCreateInfo.subresourceRange.levelCount = 1;
+            imageViewCreateInfo.subresourceRange.baseArrayLayer = 0;
+            imageViewCreateInfo.subresourceRange.layerCount = 1;
+            
+            VkResult result = vkCreateImageView(logicalDevice_, &imageViewCreateInfo, nullptr, &*imageViewIt);
+            if (result != VK_SUCCESS)
+            {
+                spdlog::error("Failed to create image view!");
+                std::exit(EXIT_FAILURE);
+            }
+            
+            std::next(imageViewIt);
+        }
     }
 #pragma endregion
 }
