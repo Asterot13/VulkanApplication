@@ -68,7 +68,8 @@ namespace veng
         createInfo.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT;
         createInfo.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT | 
                                      VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
-        createInfo.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT;
+        createInfo.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT | 
+                                 VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT;
         
         createInfo.pfnUserCallback = ValidationCallback;
         createInfo.pUserData = nullptr;
@@ -90,6 +91,21 @@ namespace veng
     {
         if (logicalDevice_ != VK_NULL_HANDLE)
         {
+            if (pipelineLayout != VK_NULL_HANDLE)
+            {
+                vkDestroyPipelineLayout(logicalDevice_, pipelineLayout, nullptr);    
+            }
+            
+            if (renderPass != VK_NULL_HANDLE)
+            {
+                vkDestroyRenderPass(logicalDevice_, renderPass, nullptr);
+            }
+            
+            if (graphicsPipeline != VK_NULL_HANDLE)
+            {
+                vkDestroyPipeline(logicalDevice_, graphicsPipeline, nullptr);
+            }
+            
             for (VkImageView& view : swapChainImageViews_)
             {
                 vkDestroyImageView(logicalDevice_, view, nullptr);
@@ -126,6 +142,8 @@ namespace veng
         CreateLogicalDeviceAndQueues();
         CreateSwapChain();
         CreateImageViews();
+        CreateRenderPass();
+        CreateGraphicsPipeline();
     }
 
     void Graphics::CreateInstance()
@@ -427,7 +445,7 @@ namespace veng
         }
     }
     
-    Graphics::SwapChainProperties Graphics::GetSwapChainProperties(VkPhysicalDevice device)
+    Graphics::SwapChainProperties Graphics::GetSwapChainProperties(VkPhysicalDevice device) const
     {
         SwapChainProperties properties;
         
@@ -613,7 +631,198 @@ namespace veng
                 std::exit(EXIT_FAILURE);
             }
             
-            std::next(imageViewIt);
+            ++imageViewIt;
+        }
+    }
+#pragma endregion
+    
+#pragma region GRAPHICS_PIPELINE
+    
+    VkShaderModule Graphics::CreateShaderModule(gsl::span<uint8_t> buffer)
+    {
+        if (buffer.empty())
+        {
+            return VK_NULL_HANDLE;
+        }
+        
+        VkShaderModuleCreateInfo shaderModuleCreateInfo = {};
+        shaderModuleCreateInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+        shaderModuleCreateInfo.codeSize = buffer.size();
+        shaderModuleCreateInfo.pCode = reinterpret_cast<uint32_t*>(buffer.data());
+        
+        VkShaderModule shaderModule;
+        VkResult result = vkCreateShaderModule(logicalDevice_, &shaderModuleCreateInfo, nullptr, &shaderModule);
+        if (result != VK_SUCCESS)
+        {
+            spdlog::error("Failed to create shader module!");
+            return VK_NULL_HANDLE;
+        }
+        
+        return shaderModule;
+    }
+    
+    void Graphics::CreateRenderPass()
+    {
+        VkAttachmentDescription colorAttachmentDescription = {};
+        colorAttachmentDescription.format = surfaceFormat.format;
+        colorAttachmentDescription.samples = VK_SAMPLE_COUNT_1_BIT;
+        colorAttachmentDescription.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+        colorAttachmentDescription.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        colorAttachmentDescription.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        colorAttachmentDescription.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        colorAttachmentDescription.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        colorAttachmentDescription.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        
+        VkAttachmentReference colorAttachmentReference = {};
+        colorAttachmentReference.attachment = 0;
+        colorAttachmentReference.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        
+        VkSubpassDescription mainSubpass = {};
+        mainSubpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+        mainSubpass.colorAttachmentCount = 1;
+        mainSubpass.pColorAttachments = &colorAttachmentReference;
+        
+        VkRenderPassCreateInfo renderPassInfo = {};
+        renderPassInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
+        renderPassInfo.attachmentCount = 1;
+        renderPassInfo.pAttachments = &colorAttachmentDescription;
+        renderPassInfo.subpassCount = 1;
+        renderPassInfo.pSubpasses = &mainSubpass;
+        
+        VkResult result = vkCreateRenderPass(logicalDevice_, &renderPassInfo, nullptr, &renderPass);
+        if (result != VK_SUCCESS)
+        {
+            spdlog::error("Failed to create render pass!");
+            std::exit(EXIT_FAILURE);
+        }
+    }
+    
+    void Graphics::CreateGraphicsPipeline()
+    {
+        std::vector<uint8_t> basicVertexData = ReadFile("./basic.vert.spv");
+        VkShaderModule vertexShader = CreateShaderModule(basicVertexData);
+        gsl::final_action destroyVertexShader([this, &vertexShader] { vkDestroyShaderModule(logicalDevice_, vertexShader, nullptr); });
+        
+        std::vector<uint8_t> basicFragmentData = ReadFile("./basic.frag.spv");
+        VkShaderModule fragmentShader = CreateShaderModule(basicFragmentData);
+        gsl::final_action destroyFragmentShader([this, &fragmentShader] { vkDestroyShaderModule(logicalDevice_, fragmentShader, nullptr); });
+        
+        if (vertexShader == VK_NULL_HANDLE || fragmentShader == VK_NULL_HANDLE)
+        {
+            spdlog::error("Failed to create vertex or fragment shader!");
+            std::exit(EXIT_FAILURE);
+        }
+        
+        VkPipelineShaderStageCreateInfo vertexShaderStageCreateInfo = {};
+        vertexShaderStageCreateInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        vertexShaderStageCreateInfo.stage = VK_SHADER_STAGE_VERTEX_BIT;
+        vertexShaderStageCreateInfo.module = vertexShader;
+        vertexShaderStageCreateInfo.pName = "main";
+        
+        VkPipelineShaderStageCreateInfo fragmentShaderStageCreateInfo = {};
+        fragmentShaderStageCreateInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        fragmentShaderStageCreateInfo.stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+        fragmentShaderStageCreateInfo.module = fragmentShader;
+        fragmentShaderStageCreateInfo.pName = "main";
+        
+        std::array<VkPipelineShaderStageCreateInfo, 2> stageInfos[] = { vertexShaderStageCreateInfo, fragmentShaderStageCreateInfo };
+        std::array<VkDynamicState, 2> dynamicStates = 
+        {
+            VK_DYNAMIC_STATE_VIEWPORT,
+            VK_DYNAMIC_STATE_SCISSOR
+        };
+        
+        VkPipelineDynamicStateCreateInfo dynamicStateInfo = {};
+        dynamicStateInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+        dynamicStateInfo.dynamicStateCount = dynamicStates.size();
+        dynamicStateInfo.pDynamicStates = dynamicStates.data();
+        
+        VkViewport viewport = {};
+        viewport.x = 0.0f;
+        viewport.y = 0.0f;
+        viewport.width = static_cast<float_t>(extent.width);
+        viewport.height = static_cast<float_t>(extent.height);
+        viewport.minDepth = 0.0f;
+        viewport.maxDepth = 1.0f;
+        
+        VkRect2D scissor = {};
+        scissor.offset = { 0, 0 };
+        scissor.extent = extent;
+        
+        VkPipelineViewportStateCreateInfo viewportInfo = {};
+        viewportInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+        viewportInfo.viewportCount = 1;
+        viewportInfo.pViewports = &viewport;
+        viewportInfo.scissorCount = 1;
+        viewportInfo.pScissors = &scissor;
+        
+        VkPipelineVertexInputStateCreateInfo vertexInputInfo = {};
+        vertexInputInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+        vertexInputInfo.vertexBindingDescriptionCount = 0;
+        vertexInputInfo.vertexAttributeDescriptionCount = 0;
+        
+        VkPipelineInputAssemblyStateCreateInfo inputAssemblyInfo = {};
+        inputAssemblyInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+        inputAssemblyInfo.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+        inputAssemblyInfo.primitiveRestartEnable = VK_FALSE;
+        
+        VkPipelineRasterizationStateCreateInfo rasterizationInfo = {};
+        rasterizationInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+        rasterizationInfo.depthClampEnable = VK_FALSE;
+        rasterizationInfo.rasterizerDiscardEnable = VK_FALSE;
+        rasterizationInfo.polygonMode = VK_POLYGON_MODE_FILL;
+        rasterizationInfo.lineWidth = 1.0f;
+        rasterizationInfo.cullMode = VK_CULL_MODE_NONE;
+        rasterizationInfo.frontFace = VK_FRONT_FACE_CLOCKWISE;
+        rasterizationInfo.depthBiasEnable = VK_FALSE;
+        
+        VkPipelineMultisampleStateCreateInfo multisampleInfo = {};
+        multisampleInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+        multisampleInfo.sampleShadingEnable = VK_FALSE;
+        multisampleInfo.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+        
+        VkPipelineColorBlendAttachmentState colorBlendAttachment = {};
+        colorBlendAttachment.blendEnable = VK_FALSE;
+        colorBlendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+        
+        VkPipelineColorBlendStateCreateInfo colorBlendState = {};
+        colorBlendState.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+        colorBlendState.logicOpEnable = VK_FALSE;
+        colorBlendState.attachmentCount = 1;
+        colorBlendState.pAttachments = &colorBlendAttachment;
+        
+        VkPipelineLayoutCreateInfo layoutInfo = {};
+        layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+        
+        VkResult layoutResult = vkCreatePipelineLayout(logicalDevice_, &layoutInfo, nullptr, &pipelineLayout);
+        
+        if (layoutResult != VK_SUCCESS)
+        {
+            spdlog::error("Failed to create pipeline layout!");
+            std::exit(EXIT_FAILURE);
+        }
+        
+        VkGraphicsPipelineCreateInfo pipelineCreateInfo = {};
+        pipelineCreateInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+        pipelineCreateInfo.stageCount = stageInfos->size();
+        pipelineCreateInfo.pStages = stageInfos->data();
+        pipelineCreateInfo.pVertexInputState = &vertexInputInfo;
+        pipelineCreateInfo.pInputAssemblyState = &inputAssemblyInfo;
+        pipelineCreateInfo.pViewportState = &viewportInfo;
+        pipelineCreateInfo.pRasterizationState = &rasterizationInfo;
+        pipelineCreateInfo.pMultisampleState = &multisampleInfo;
+        pipelineCreateInfo.pDepthStencilState = nullptr;
+        pipelineCreateInfo.pColorBlendState = &colorBlendState;
+        pipelineCreateInfo.pDynamicState = &dynamicStateInfo;
+        pipelineCreateInfo.layout = pipelineLayout;
+        pipelineCreateInfo.renderPass = renderPass;
+        pipelineCreateInfo.subpass = 0;
+        
+        VkResult pipelineResult = vkCreateGraphicsPipelines(logicalDevice_, VK_NULL_HANDLE, 1, &pipelineCreateInfo, nullptr, &graphicsPipeline);
+        if (pipelineResult != VK_SUCCESS)
+        {
+            spdlog::error("Failed to create graphics pipeline!");
+            std::exit(EXIT_FAILURE);
         }
     }
 #pragma endregion

@@ -38,15 +38,20 @@ namespace veng
         void CreateSurface();
         void CreateSwapChain();
         void CreateImageViews();
-        std::vector<gsl::czstring> GetRequiredInstanceExtensions();
+        void CreateRenderPass();
+        void CreateGraphicsPipeline();
         
+        // Extensions
+        std::vector<gsl::czstring> GetRequiredInstanceExtensions();
         static gsl::span<gsl::czstring> GetSuggestedInstanceExtensions();
         static std::vector<VkExtensionProperties> GetSupportedInstanceExtensions();
         static bool AreAllExtensionsSupported(gsl::span<gsl::czstring> extensions);
         
+        // Validation Layers
         static std::vector<VkLayerProperties> GetSupportedValidationLayers();
         static bool AreAllLayersSupported(gsl::span<gsl::czstring> layers);
         
+        // Physical devices
         void PickPhysicalDevice();
         std::vector<VkPhysicalDevice> GetAvailablePhysicalDevices();
         bool IsDeviceSuitable(VkPhysicalDevice device);
@@ -54,11 +59,15 @@ namespace veng
         std::vector<VkExtensionProperties> GetDeviceAvailableExtensions(VkPhysicalDevice device);
         QueueFamilyIndices FindQueueFamilies(VkPhysicalDevice device);
         
-        SwapChainProperties GetSwapChainProperties(VkPhysicalDevice device);
+        // Swap chain
+        SwapChainProperties GetSwapChainProperties(VkPhysicalDevice device) const;
         VkSurfaceFormatKHR ChooseSwapSurfaceFormat(gsl::span<VkSurfaceFormatKHR> availableFormats);
         VkPresentModeKHR ChooseSwapPresentMode(gsl::span<VkPresentModeKHR> availablePresentModes);
         VkExtent2D ChooseSwapExtent(const VkSurfaceCapabilitiesKHR& capabilities);
         uint32_t ChooseSwapImageCount(const VkSurfaceCapabilitiesKHR& capabilities);
+        
+        // Graphics pipeline
+        VkShaderModule CreateShaderModule(gsl::span<uint8_t> buffer);
         
         VkInstance instance_ = VK_NULL_HANDLE;
         VkDebugUtilsMessengerEXT debugMessenger_ = VK_NULL_HANDLE;
@@ -74,6 +83,10 @@ namespace veng
         VkExtent2D extent;
         std::vector<VkImage> swapChainImages_;
         std::vector<VkImageView> swapChainImageViews_;
+        
+        VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
+        VkRenderPass renderPass = VK_NULL_HANDLE;
+        VkPipeline graphicsPipeline = VK_NULL_HANDLE;
         
         gsl::not_null<Window*> window_;
         bool validationEnabled_ = false;

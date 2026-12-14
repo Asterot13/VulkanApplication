@@ -3,6 +3,7 @@ project(VulkanApp LANGUAGES CXX)
 
 find_package(Vulkan REQUIRED)
 
+include(cmake/Shaders.cmake)
 include(FetchContent)
 set(FETCHCONTENT_BASE_DIR "${CMAKE_CURRENT_BINARY_DIR}/thirdparty")
 
@@ -76,3 +77,11 @@ target_compile_definitions(VulkanApp PRIVATE GLFW_INCLUDE_NONE)
 target_compile_features(VulkanApp PRIVATE cxx_std_20)
 
 target_precompile_headers(VulkanApp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/source/precomp.h")
+
+file(GLOB_RECURSE ShaderSources CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.vert"
+        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.frag"
+)
+
+add_shaders(VulkanAppShaders ${ShaderSources})
+add_dependencies(VulkanApp VulkanAppShaders)
