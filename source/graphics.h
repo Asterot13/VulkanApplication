@@ -40,6 +40,9 @@ namespace veng
         void CreateImageViews();
         void CreateRenderPass();
         void CreateGraphicsPipeline();
+        void CreateFramebuffers();
+        void CreateCommandPool();
+        void CreateCommandBuffers();
         
         // Extensions
         std::vector<gsl::czstring> GetRequiredInstanceExtensions();
@@ -81,12 +84,17 @@ namespace veng
         VkSurfaceFormatKHR surfaceFormat;
         VkPresentModeKHR presentMode;
         VkExtent2D extent;
+        
         std::vector<VkImage> swapChainImages_;
         std::vector<VkImageView> swapChainImageViews_;
+        std::vector<VkFramebuffer> swapChainFramebuffers_;
         
         VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
         VkRenderPass renderPass = VK_NULL_HANDLE;
         VkPipeline graphicsPipeline = VK_NULL_HANDLE;
+        
+        VkCommandPool commandPool = VK_NULL_HANDLE;
+        VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
         
         gsl::not_null<Window*> window_;
         bool validationEnabled_ = false;

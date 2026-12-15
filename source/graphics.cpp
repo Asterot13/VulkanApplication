@@ -91,6 +91,16 @@ namespace veng
     {
         if (logicalDevice_ != VK_NULL_HANDLE)
         {
+            if (commandPool != VK_NULL_HANDLE)
+            {
+                vkDestroyCommandPool(logicalDevice_, commandPool, nullptr);
+            }
+            
+            for (VkFramebuffer& frameBuffer : swapChainFramebuffers_)
+            {
+                vkDestroyFramebuffer(logicalDevice_, frameBuffer, nullptr);
+            }
+            
             if (pipelineLayout != VK_NULL_HANDLE)
             {
                 vkDestroyPipelineLayout(logicalDevice_, pipelineLayout, nullptr);    
@@ -144,6 +154,9 @@ namespace veng
         CreateImageViews();
         CreateRenderPass();
         CreateGraphicsPipeline();
+        CreateFramebuffers();
+        CreateCommandPool();
+        CreateCommandBuffers();
     }
 
     void Graphics::CreateInstance()
@@ -604,11 +617,10 @@ namespace veng
     void Graphics::CreateImageViews()
     {
         swapChainImageViews_.resize(swapChainImages_.size());
+        auto imageViewIt = swapChainImageViews_.begin();
         
         for (VkImage& image : swapChainImages_)
         {
-            auto imageViewIt = swapChainImageViews_.begin();
-            
             VkImageViewCreateInfo imageViewCreateInfo = {};
             imageViewCreateInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
             imageViewCreateInfo.image = image;
@@ -826,4 +838,64 @@ namespace veng
         }
     }
 #pragma endregion
+  
+#pragma region DRAWING
+    void Graphics::CreateFramebuffers()
+    {
+        swapChainFramebuffers_.resize(swapChainImageViews_.size());
+        
+        for (uint32_t i = 0; i < swapChainImageViews_.size(); i++)
+        {
+            VkFramebufferCreateInfo framebufferInfo = {};
+            framebufferInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+            framebufferInfo.renderPass = renderPass;
+            framebufferInfo.attachmentCount = 1;
+            framebufferInfo.pAttachments = &swapChainImageViews_[i];
+            framebufferInfo.width = extent.width;
+            framebufferInfo.height = extent.height;
+            framebufferInfo.layers = 1;
+            
+            VkResult createFrameBufferRes = vkCreateFramebuffer(logicalDevice_, &framebufferInfo, nullptr, &swapChainFramebuffers_[i]);
+            if (createFrameBufferRes != VK_SUCCESS)
+            {
+                spdlog::error("Failed to create swap chain framebuffer {}!", i);
+                std::exit(EXIT_FAILURE);
+            }
+        }
+    }
+    
+    void Graphics::CreateCommandPool()
+    {
+        QueueFamilyIndices queueFamilyIndices = FindQueueFamilies(physicalDevice_);
+        
+        VkCommandPoolCreateInfo poolInfo = {};
+        poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+        poolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+        poolInfo.queueFamilyIndex = queueFamilyIndices.graphicsFamily.value();
+        
+        VkResult result = vkCreateCommandPool(logicalDevice_, &poolInfo, nullptr, &commandPool);
+        if (result != VK_SUCCESS)
+        {
+            spdlog::error("Failed to create command pool!");
+            std::exit(EXIT_FAILURE);
+        }
+    }
+    
+    void Graphics::CreateCommandBuffers()
+    {
+        VkCommandBufferAllocateInfo commandBufferAllocateInfo = {};
+        commandBufferAllocateInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+        commandBufferAllocateInfo.commandPool = commandPool;
+        commandBufferAllocateInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        commandBufferAllocateInfo.commandBufferCount = 1;
+        
+        VkResult result = vkAllocateCommandBuffers(logicalDevice_, &commandBufferAllocateInfo, &commandBuffer);
+        if (result != VK_SUCCESS)
+        {
+            spdlog::error("Failed to create command buffers!");
+            std::exit(EXIT_FAILURE);
+        }
+    }
+    
+#pragma endregion 
 }
