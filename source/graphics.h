@@ -31,6 +31,7 @@ namespace veng
         
     private:
         
+        // Initialization
         void InitializeVulkan();
         void CreateInstance();
         void SetupDebugMessenger();
@@ -43,6 +44,12 @@ namespace veng
         void CreateFramebuffers();
         void CreateCommandPool();
         void CreateCommandBuffers();
+        void CreateSignals();
+        
+        // Rendering
+        void BeginCommands(uint32_t currentImageIndex);
+        void RenderTriangle();
+        void EndCommands();
         
         // Extensions
         std::vector<gsl::czstring> GetRequiredInstanceExtensions();
@@ -71,6 +78,8 @@ namespace veng
         
         // Graphics pipeline
         VkShaderModule CreateShaderModule(gsl::span<uint8_t> buffer);
+        VkViewport GetViewport();
+        VkRect2D GetScissor();
         
         VkInstance instance_ = VK_NULL_HANDLE;
         VkDebugUtilsMessengerEXT debugMessenger_ = VK_NULL_HANDLE;
@@ -95,6 +104,10 @@ namespace veng
         
         VkCommandPool commandPool = VK_NULL_HANDLE;
         VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
+        
+        VkSemaphore imageAvailableSignal = VK_NULL_HANDLE;
+        VkSemaphore renderFinishedSignal = VK_NULL_HANDLE;
+        VkFence stillRenderingFence = VK_NULL_HANDLE;
         
         gsl::not_null<Window*> window_;
         bool validationEnabled_ = false;

@@ -91,6 +91,21 @@ namespace veng
     {
         if (logicalDevice_ != VK_NULL_HANDLE)
         {
+            if (stillRenderingFence != VK_NULL_HANDLE)
+            {
+                vkDestroyFence(logicalDevice_, stillRenderingFence, nullptr);
+            }
+            
+            if (renderFinishedSignal != VK_NULL_HANDLE)
+            {
+                vkDestroySemaphore(logicalDevice_, renderFinishedSignal, nullptr);
+            }
+            
+            if (imageAvailableSignal != VK_NULL_HANDLE)
+            {
+                vkDestroySemaphore(logicalDevice_, imageAvailableSignal, nullptr);
+            }
+            
             if (commandPool != VK_NULL_HANDLE)
             {
                 vkDestroyCommandPool(logicalDevice_, commandPool, nullptr);
@@ -157,6 +172,7 @@ namespace veng
         CreateFramebuffers();
         CreateCommandPool();
         CreateCommandBuffers();
+        CreateSignals();
     }
 
     void Graphics::CreateInstance()
@@ -749,17 +765,9 @@ namespace veng
         dynamicStateInfo.dynamicStateCount = dynamicStates.size();
         dynamicStateInfo.pDynamicStates = dynamicStates.data();
         
-        VkViewport viewport = {};
-        viewport.x = 0.0f;
-        viewport.y = 0.0f;
-        viewport.width = static_cast<float_t>(extent.width);
-        viewport.height = static_cast<float_t>(extent.height);
-        viewport.minDepth = 0.0f;
-        viewport.maxDepth = 1.0f;
+        VkViewport viewport = GetViewport();
         
-        VkRect2D scissor = {};
-        scissor.offset = { 0, 0 };
-        scissor.extent = extent;
+        VkRect2D scissor = GetScissor();
         
         VkPipelineViewportStateCreateInfo viewportInfo = {};
         viewportInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
@@ -837,6 +845,26 @@ namespace veng
             std::exit(EXIT_FAILURE);
         }
     }
+    
+    VkViewport Graphics::GetViewport()
+    {
+        VkViewport viewport = {};
+        viewport.x = 0.0f;
+        viewport.y = 0.0f;
+        viewport.width = static_cast<float_t>(extent.width);
+        viewport.height = static_cast<float_t>(extent.height);
+        viewport.minDepth = 0.0f;
+        viewport.maxDepth = 1.0f;
+        return viewport;
+    }
+    
+    VkRect2D Graphics::GetScissor()
+    {
+        VkRect2D scissor = {};
+        scissor.offset = { 0, 0 };
+        scissor.extent = extent;
+        return scissor;
+    }
 #pragma endregion
   
 #pragma region DRAWING
@@ -897,5 +925,80 @@ namespace veng
         }
     }
     
+    void Graphics::BeginCommands(uint32_t currentImageIndex)
+    {
+        VkCommandBufferBeginInfo beginInfo = {};
+        beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+        
+        VkResult beginResult = vkBeginCommandBuffer(commandBuffer, &beginInfo);
+        if (beginResult != VK_SUCCESS)
+        {
+            spdlog::error("Failed to begin command buffer!");
+            throw std::runtime_error("Failed to begin command buffer!");
+        }
+        
+        VkRenderPassBeginInfo renderPassBeginInfo = {};
+        renderPassBeginInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+        renderPassBeginInfo.renderPass = renderPass;
+        renderPassBeginInfo.framebuffer = swapChainFramebuffers_[currentImageIndex];
+        renderPassBeginInfo.renderArea.offset = { 0, 0 };
+        renderPassBeginInfo.renderArea.extent = extent;
+        
+        VkClearValue clearColor = {{{ 0.0f, 0.0f, 0.0f, 1.0f } }};
+        renderPassBeginInfo.clearValueCount = 1;
+        renderPassBeginInfo.pClearValues = &clearColor;
+        
+        vkCmdBeginRenderPass(commandBuffer, &renderPassBeginInfo, VK_SUBPASS_CONTENTS_INLINE);
+        
+        vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, graphicsPipeline);
+        VkViewport viewport = GetViewport();
+        VkRect2D scissor = GetScissor();
+        
+        vkCmdSetViewport(commandBuffer, 0, 1, &viewport);
+        vkCmdSetScissor(commandBuffer, 0, 1, &scissor);
+    }
+    
+    void Graphics::RenderTriangle()
+    {
+        vkCmdDraw(commandBuffer, 3, 1, 0, 0);
+    }
+    
+    void Graphics::EndCommands()
+    {
+        vkCmdEndRenderPass(commandBuffer);
+        VkResult result = vkEndCommandBuffer(commandBuffer);
+        if (result != VK_SUCCESS)
+        {
+            spdlog::error("Failed to end command buffer!");
+            throw std::runtime_error("Failed to end command buffer!");
+        }
+    }
+    
+    void Graphics::CreateSignals()
+    {
+        VkSemaphoreCreateInfo createSemaphoreInfo = {};
+        createSemaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+        
+        VkFenceCreateInfo fenceCreateInfo = {};
+        fenceCreateInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+        
+        if (vkCreateSemaphore(logicalDevice_, &createSemaphoreInfo, nullptr, &imageAvailableSignal) != VK_SUCCESS)
+        {
+            spdlog::error("Failed to create imageAvailableSignal!");
+            std::exit(EXIT_FAILURE);
+        }
+        
+        if (vkCreateSemaphore(logicalDevice_, &createSemaphoreInfo, nullptr, &renderFinishedSignal) != VK_SUCCESS)
+        {
+            spdlog::error("Failed to create renderFinishedSignal!");
+            std::exit(EXIT_FAILURE);
+        }
+        
+        if (vkCreateFence(logicalDevice_, &fenceCreateInfo, nullptr, &stillRenderingFence) != VK_SUCCESS)
+        {
+            spdlog::error("Failed to create stillRenderingFence!");
+            std::exit(EXIT_FAILURE);
+        }
+    }
 #pragma endregion 
 }
