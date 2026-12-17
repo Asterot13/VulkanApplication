@@ -92,6 +92,7 @@ namespace veng
         if (logicalDevice_ != VK_NULL_HANDLE)
         {
             vkDeviceWaitIdle(logicalDevice_);
+            CleanupSwapChain();
             
             if (stillRenderingFence != VK_NULL_HANDLE)
             {
@@ -116,11 +117,6 @@ namespace veng
                 vkDestroyCommandPool(logicalDevice_, commandPool, nullptr);
             }
             
-            for (VkFramebuffer frameBuffer : swapChainFramebuffers_)
-            {
-                vkDestroyFramebuffer(logicalDevice_, frameBuffer, nullptr);
-            }
-            
             if (pipelineLayout != VK_NULL_HANDLE)
             {
                 vkDestroyPipelineLayout(logicalDevice_, pipelineLayout, nullptr);    
@@ -134,16 +130,6 @@ namespace veng
             if (graphicsPipeline != VK_NULL_HANDLE)
             {
                 vkDestroyPipeline(logicalDevice_, graphicsPipeline, nullptr);
-            }
-            
-            for (VkImageView view : swapChainImageViews_)
-            {
-                vkDestroyImageView(logicalDevice_, view, nullptr);
-            }
-            
-            if (swapChain_ != VK_NULL_HANDLE)
-            {
-                vkDestroySwapchainKHR(logicalDevice_, swapChain_, nullptr);
             }
             
             vkDestroyDevice(logicalDevice_, nullptr);
@@ -668,6 +654,46 @@ namespace veng
             ++imageViewIt;
         }
     }
+    
+    void Graphics::RecreateSwapChain()
+    {
+        glm::ivec2 size = window_->GetFramebufferSize();
+        while (size.x == 0 || size.y == 0)
+        {
+            size = window_->GetFramebufferSize();
+            glfwWaitEvents();
+        }
+        
+        vkDeviceWaitIdle(logicalDevice_);
+        CleanupSwapChain();
+        
+        CreateSwapChain();
+        CreateImageViews();
+        CreateFramebuffers();
+    }
+    
+    void Graphics::CleanupSwapChain()
+    {
+        if (logicalDevice_ == VK_NULL_HANDLE)
+        {
+            return;
+        }
+        
+        for (VkFramebuffer frameBuffer : swapChainFramebuffers_)
+        {
+            vkDestroyFramebuffer(logicalDevice_, frameBuffer, nullptr);
+        }
+        
+        for (VkImageView view : swapChainImageViews_)
+        {
+            vkDestroyImageView(logicalDevice_, view, nullptr);
+        }
+        
+        if (swapChain_ != VK_NULL_HANDLE)
+        {
+            vkDestroySwapchainKHR(logicalDevice_, swapChain_, nullptr);
+        }
+    }
 #pragma endregion
     
 #pragma region GRAPHICS_PIPELINE
@@ -808,8 +834,14 @@ namespace veng
         multisampleInfo.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
         
         VkPipelineColorBlendAttachmentState colorBlendAttachment = {};
-        colorBlendAttachment.blendEnable = VK_FALSE;
         colorBlendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+        colorBlendAttachment.blendEnable = VK_TRUE;
+        colorBlendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+        colorBlendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        colorBlendAttachment.colorBlendOp = VK_BLEND_OP_ADD;
+        colorBlendAttachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        colorBlendAttachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+        colorBlendAttachment.alphaBlendOp = VK_BLEND_OP_ADD;
         
         VkPipelineColorBlendStateCreateInfo colorBlendState = {};
         colorBlendState.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
@@ -874,20 +906,15 @@ namespace veng
 #pragma endregion
   
 #pragma region DRAWING
-    void Graphics::BeginFrame()
+    bool Graphics::BeginFrame()
     {
         vkWaitForFences(logicalDevice_, 1, &stillRenderingFence, VK_TRUE, UINT32_MAX);
-        VkResult resetFenceResult = vkResetFences(logicalDevice_, 1, &stillRenderingFence);
-        if (resetFenceResult != VK_SUCCESS)
-        {
-            spdlog::error("Failed to reset fence!");
-            throw std::runtime_error("Failed to reset fence!");
-        }
         
         VkResult acquireNextImageResult = vkAcquireNextImageKHR(logicalDevice_, swapChain_, UINT64_MAX, imageAvailableSignal, VK_NULL_HANDLE, &currentImageIndex);
         if (acquireNextImageResult == VK_ERROR_OUT_OF_DATE_KHR)
         {
             // we need to recreate swapchain and linked resources
+            RecreateSwapChain();
             spdlog::error("Failed to acquire swapchain image!");
         }
         
@@ -902,7 +929,14 @@ namespace veng
             throw std::runtime_error("Failed to acquire swapchain image!");
         }
         
+        VkResult resetFenceResult = vkResetFences(logicalDevice_, 1, &stillRenderingFence);
+        if (resetFenceResult != VK_SUCCESS)
+        {
+            spdlog::error("Failed to reset fence!");
+            throw std::runtime_error("Failed to reset fence!");
+        }
         BeginCommands();
+        return true;
     }
     
     void Graphics::CreateFramebuffers()
@@ -1062,8 +1096,8 @@ namespace veng
         submitInfo.signalSemaphoreCount = 1;
         submitInfo.pSignalSemaphores = &renderFinished;
         
-        VkResult result = vkQueueSubmit(graphicsQueue_, 1, &submitInfo, stillRenderingFence);
-        if (result != VK_SUCCESS)
+        VkResult queueSubmitResult = vkQueueSubmit(graphicsQueue_, 1, &submitInfo, stillRenderingFence);
+        if (queueSubmitResult != VK_SUCCESS)
         {
             spdlog::error("Failed to submit command buffer!");
             throw std::runtime_error("Failed to submit command buffer!");
@@ -1077,7 +1111,16 @@ namespace veng
         presentInfo.pSwapchains = &swapChain_;
         presentInfo.pImageIndices = &currentImageIndex;
         
-        vkQueuePresentKHR(presentQueue_, &presentInfo);
+        VkResult queuePresentResult = vkQueuePresentKHR(presentQueue_, &presentInfo);
+        if (queuePresentResult == VK_ERROR_OUT_OF_DATE_KHR || queuePresentResult == VK_SUBOPTIMAL_KHR)
+        {
+            RecreateSwapChain();
+        }
+        else if (queuePresentResult != VK_SUCCESS)
+        {
+            spdlog::error("Failed to present swapchain!");
+            throw std::runtime_error("Failed to present swapchain!");
+        }
     }
 #pragma endregion 
 }

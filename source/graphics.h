@@ -29,7 +29,7 @@ namespace veng
         Graphics(gsl::not_null<Window*> window);
         ~Graphics();
         
-        void BeginFrame();
+        bool BeginFrame();
         void RenderTriangle();
         void EndFrame();
         
@@ -49,6 +49,8 @@ namespace veng
         void CreateCommandPool();
         void CreateCommandBuffers();
         void CreateSignals();
+        void RecreateSwapChain();
+        void CleanupSwapChain();
         
         // Rendering
         void BeginCommands();

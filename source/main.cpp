@@ -16,9 +16,12 @@ std::int32_t main(int argc, char* argv[])
     while (!window.ShouldClose())
     {
         glfwPollEvents();
-        graphics.BeginFrame();
-        graphics.RenderTriangle();
-        graphics.EndFrame();
+        
+        if (graphics.BeginFrame())
+        {
+            graphics.RenderTriangle();
+            graphics.EndFrame();
+        }
     }
     
     return EXIT_SUCCESS;
