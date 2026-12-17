@@ -91,14 +91,19 @@ namespace veng
     {
         if (logicalDevice_ != VK_NULL_HANDLE)
         {
+            vkDeviceWaitIdle(logicalDevice_);
+            
             if (stillRenderingFence != VK_NULL_HANDLE)
             {
                 vkDestroyFence(logicalDevice_, stillRenderingFence, nullptr);
             }
             
-            if (renderFinishedSignal != VK_NULL_HANDLE)
+            for (VkSemaphore semaphore : renderFinishedSignals)
             {
-                vkDestroySemaphore(logicalDevice_, renderFinishedSignal, nullptr);
+                if (semaphore != VK_NULL_HANDLE)
+                {
+                    vkDestroySemaphore(logicalDevice_, semaphore, nullptr);
+                }
             }
             
             if (imageAvailableSignal != VK_NULL_HANDLE)
@@ -111,7 +116,7 @@ namespace veng
                 vkDestroyCommandPool(logicalDevice_, commandPool, nullptr);
             }
             
-            for (VkFramebuffer& frameBuffer : swapChainFramebuffers_)
+            for (VkFramebuffer frameBuffer : swapChainFramebuffers_)
             {
                 vkDestroyFramebuffer(logicalDevice_, frameBuffer, nullptr);
             }
@@ -131,7 +136,7 @@ namespace veng
                 vkDestroyPipeline(logicalDevice_, graphicsPipeline, nullptr);
             }
             
-            for (VkImageView& view : swapChainImageViews_)
+            for (VkImageView view : swapChainImageViews_)
             {
                 vkDestroyImageView(logicalDevice_, view, nullptr);
             }
@@ -217,6 +222,7 @@ namespace veng
         VkResult result = vkCreateInstance(&instanceInfo, nullptr, &instance_);
         if (result != VK_SUCCESS)
         {
+            spdlog::error("Cannot create instance!");
             std::exit(EXIT_FAILURE);
         }
     }
@@ -391,7 +397,7 @@ namespace veng
         // score and order them ... you can peak GPUs rather than CPUs
         physicalDevice_ = devices[0];
         
-        for (VkPhysicalDevice& device : devices)
+        for (VkPhysicalDevice device : devices)
         {
             VkPhysicalDeviceProperties deviceProperties;
             vkGetPhysicalDeviceProperties(device, &deviceProperties);
@@ -635,7 +641,7 @@ namespace veng
         swapChainImageViews_.resize(swapChainImages_.size());
         auto imageViewIt = swapChainImageViews_.begin();
         
-        for (VkImage& image : swapChainImages_)
+        for (VkImage image : swapChainImages_)
         {
             VkImageViewCreateInfo imageViewCreateInfo = {};
             imageViewCreateInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
@@ -868,6 +874,37 @@ namespace veng
 #pragma endregion
   
 #pragma region DRAWING
+    void Graphics::BeginFrame()
+    {
+        vkWaitForFences(logicalDevice_, 1, &stillRenderingFence, VK_TRUE, UINT32_MAX);
+        VkResult resetFenceResult = vkResetFences(logicalDevice_, 1, &stillRenderingFence);
+        if (resetFenceResult != VK_SUCCESS)
+        {
+            spdlog::error("Failed to reset fence!");
+            throw std::runtime_error("Failed to reset fence!");
+        }
+        
+        VkResult acquireNextImageResult = vkAcquireNextImageKHR(logicalDevice_, swapChain_, UINT64_MAX, imageAvailableSignal, VK_NULL_HANDLE, &currentImageIndex);
+        if (acquireNextImageResult == VK_ERROR_OUT_OF_DATE_KHR)
+        {
+            // we need to recreate swapchain and linked resources
+            spdlog::error("Failed to acquire swapchain image!");
+        }
+        
+        if (acquireNextImageResult == VK_TIMEOUT || acquireNextImageResult == VK_NOT_READY)
+        {
+            spdlog::error("Failed to acquire swapchain image!");
+        }
+        
+        if (acquireNextImageResult != VK_SUCCESS && acquireNextImageResult != VK_SUBOPTIMAL_KHR)
+        {
+            spdlog::error("Failed to acquire swapchain image!");
+            throw std::runtime_error("Failed to acquire swapchain image!");
+        }
+        
+        BeginCommands();
+    }
+    
     void Graphics::CreateFramebuffers()
     {
         swapChainFramebuffers_.resize(swapChainImageViews_.size());
@@ -925,8 +962,10 @@ namespace veng
         }
     }
     
-    void Graphics::BeginCommands(uint32_t currentImageIndex)
+    void Graphics::BeginCommands()
     {
+        vkResetCommandBuffer(commandBuffer, 0);
+        
         VkCommandBufferBeginInfo beginInfo = {};
         beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
         
@@ -979,26 +1018,66 @@ namespace veng
         VkSemaphoreCreateInfo createSemaphoreInfo = {};
         createSemaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
         
-        VkFenceCreateInfo fenceCreateInfo = {};
-        fenceCreateInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-        
         if (vkCreateSemaphore(logicalDevice_, &createSemaphoreInfo, nullptr, &imageAvailableSignal) != VK_SUCCESS)
         {
             spdlog::error("Failed to create imageAvailableSignal!");
             std::exit(EXIT_FAILURE);
         }
         
-        if (vkCreateSemaphore(logicalDevice_, &createSemaphoreInfo, nullptr, &renderFinishedSignal) != VK_SUCCESS)
+        renderFinishedSignals.resize(swapChainImages_.size(), VK_NULL_HANDLE);
+        for (VkSemaphore& semaphore : renderFinishedSignals)
         {
-            spdlog::error("Failed to create renderFinishedSignal!");
-            std::exit(EXIT_FAILURE);
+            if (vkCreateSemaphore(logicalDevice_, &createSemaphoreInfo, nullptr, &semaphore) != VK_SUCCESS)
+            {
+                spdlog::error("Failed to create renderFinishedSigna!");
+                std::exit(EXIT_FAILURE);
+            }
         }
+        
+        VkFenceCreateInfo fenceCreateInfo = {};
+        fenceCreateInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+        fenceCreateInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT;
         
         if (vkCreateFence(logicalDevice_, &fenceCreateInfo, nullptr, &stillRenderingFence) != VK_SUCCESS)
         {
             spdlog::error("Failed to create stillRenderingFence!");
             std::exit(EXIT_FAILURE);
         }
+    }
+    
+    void Graphics::EndFrame()
+    {
+        EndCommands();
+        
+        VkSemaphore renderFinished = renderFinishedSignals[currentImageIndex];
+        VkPipelineStageFlags stageMask = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+        
+        VkSubmitInfo submitInfo = {};
+        submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+        submitInfo.waitSemaphoreCount = 1;
+        submitInfo.pWaitSemaphores = &imageAvailableSignal;
+        submitInfo.pWaitDstStageMask = &stageMask;
+        submitInfo.commandBufferCount = 1;
+        submitInfo.pCommandBuffers = &commandBuffer;
+        submitInfo.signalSemaphoreCount = 1;
+        submitInfo.pSignalSemaphores = &renderFinished;
+        
+        VkResult result = vkQueueSubmit(graphicsQueue_, 1, &submitInfo, stillRenderingFence);
+        if (result != VK_SUCCESS)
+        {
+            spdlog::error("Failed to submit command buffer!");
+            throw std::runtime_error("Failed to submit command buffer!");
+        }
+        
+        VkPresentInfoKHR presentInfo = {};
+        presentInfo.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
+        presentInfo.waitSemaphoreCount = 1;
+        presentInfo.pWaitSemaphores = &renderFinished;
+        presentInfo.swapchainCount = 1;
+        presentInfo.pSwapchains = &swapChain_;
+        presentInfo.pImageIndices = &currentImageIndex;
+        
+        vkQueuePresentKHR(presentQueue_, &presentInfo);
     }
 #pragma endregion 
 }

@@ -29,6 +29,10 @@ namespace veng
         Graphics(gsl::not_null<Window*> window);
         ~Graphics();
         
+        void BeginFrame();
+        void RenderTriangle();
+        void EndFrame();
+        
     private:
         
         // Initialization
@@ -47,8 +51,7 @@ namespace veng
         void CreateSignals();
         
         // Rendering
-        void BeginCommands(uint32_t currentImageIndex);
-        void RenderTriangle();
+        void BeginCommands();
         void EndCommands();
         
         // Extensions
@@ -106,8 +109,10 @@ namespace veng
         VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
         
         VkSemaphore imageAvailableSignal = VK_NULL_HANDLE;
-        VkSemaphore renderFinishedSignal = VK_NULL_HANDLE;
+        std::vector<VkSemaphore> renderFinishedSignals;
         VkFence stillRenderingFence = VK_NULL_HANDLE;
+        
+        uint32_t currentImageIndex = 0;
         
         gsl::not_null<Window*> window_;
         bool validationEnabled_ = false;
