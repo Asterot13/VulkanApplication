@@ -1,5 +1,6 @@
 ﻿#pragma once
-#include <vulkan/vulkan.h>
+#include "vertex.h"
+#include "buffer_handle.h"
 
 namespace veng
 {
@@ -30,8 +31,11 @@ namespace veng
         ~Graphics();
         
         bool BeginFrame();
-        void RenderTriangle();
+        void RenderBuffer(BufferHandle handle, uint32_t vertexCount);
         void EndFrame();
+        
+        BufferHandle CreateVertexBuffer(gsl::span<Vertex> vertices);
+        void DestroyVertexBuffer(BufferHandle handle);
         
     private:
         
@@ -73,6 +77,7 @@ namespace veng
         bool AreAllDeviceExtensionsSupported(VkPhysicalDevice device);
         std::vector<VkExtensionProperties> GetDeviceAvailableExtensions(VkPhysicalDevice device);
         QueueFamilyIndices FindQueueFamilies(VkPhysicalDevice device);
+        uint32_t FindMemoryType(uint32_t typeBitFilter, VkMemoryPropertyFlags requiredProperties);
         
         // Swap chain
         SwapChainProperties GetSwapChainProperties(VkPhysicalDevice device) const;
@@ -86,6 +91,7 @@ namespace veng
         VkViewport GetViewport();
         VkRect2D GetScissor();
         
+        // Members and properties
         VkInstance instance_ = VK_NULL_HANDLE;
         VkDebugUtilsMessengerEXT debugMessenger_ = VK_NULL_HANDLE;
         VkPhysicalDevice physicalDevice_ = VK_NULL_HANDLE;

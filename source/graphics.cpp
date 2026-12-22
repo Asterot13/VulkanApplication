@@ -78,6 +78,8 @@ namespace veng
     }
 #pragma endregion
     
+#pragma region CLASS
+    
     Graphics::Graphics(gsl::not_null<Window*> window)
         : window_(window)
     {
@@ -228,6 +230,8 @@ namespace veng
             return;
         }
     }
+    
+#pragma endregion 
 
 #pragma region VK_EXTENTIONS
     gsl::span<gsl::czstring> Graphics::GetSuggestedInstanceExtensions()
@@ -808,10 +812,15 @@ namespace veng
         viewportInfo.scissorCount = 1;
         viewportInfo.pScissors = &scissor;
         
+        auto vertexBindingDescription = Vertex::GetBindingDescription();
+        auto vertexAttributeDescriptions = Vertex::GetAttributeDescriptions();
+        
         VkPipelineVertexInputStateCreateInfo vertexInputInfo = {};
         vertexInputInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-        vertexInputInfo.vertexBindingDescriptionCount = 0;
-        vertexInputInfo.vertexAttributeDescriptionCount = 0;
+        vertexInputInfo.vertexBindingDescriptionCount = 1;
+        vertexInputInfo.pVertexBindingDescriptions = &vertexBindingDescription;
+        vertexInputInfo.vertexAttributeDescriptionCount = vertexAttributeDescriptions.size();
+        vertexInputInfo.pVertexAttributeDescriptions = vertexAttributeDescriptions.data();
         
         VkPipelineInputAssemblyStateCreateInfo inputAssemblyInfo = {};
         inputAssemblyInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
@@ -1031,11 +1040,6 @@ namespace veng
         vkCmdSetScissor(commandBuffer, 0, 1, &scissor);
     }
     
-    void Graphics::RenderTriangle()
-    {
-        vkCmdDraw(commandBuffer, 3, 1, 0, 0);
-    }
-    
     void Graphics::EndCommands()
     {
         vkCmdEndRenderPass(commandBuffer);
@@ -1045,6 +1049,13 @@ namespace veng
             spdlog::error("Failed to end command buffer!");
             throw std::runtime_error("Failed to end command buffer!");
         }
+    }
+    
+    void Graphics::RenderBuffer(BufferHandle handle, uint32_t vertexCount)
+    {
+        VkDeviceSize offset = 0;
+        vkCmdBindVertexBuffers(commandBuffer, 0, 1, &handle.buffer, &offset);
+        vkCmdDraw(commandBuffer, vertexCount, 1, 0, 0);
     }
     
     void Graphics::CreateSignals()
@@ -1122,5 +1133,92 @@ namespace veng
             throw std::runtime_error("Failed to present swapchain!");
         }
     }
+#pragma endregion 
+    
+#pragma region BUFFERS
+    
+    uint32_t Graphics::FindMemoryType(uint32_t typeBitFilter, VkMemoryPropertyFlags requiredProperties)
+    {
+        VkPhysicalDeviceMemoryProperties memoryProperties;
+        vkGetPhysicalDeviceMemoryProperties(physicalDevice_, &memoryProperties);
+        gsl::span<VkMemoryType> memoryTypes(memoryProperties.memoryTypes, memoryProperties.memoryTypeCount);
+        
+        for (uint32_t i = 0; i < memoryTypes.size(); i++)
+        {
+            bool passesFilter = typeBitFilter & (1 << i);
+            bool hasMemoryFlags = (memoryTypes[i].propertyFlags & requiredProperties) == requiredProperties;
+            
+            if (passesFilter && hasMemoryFlags)
+            {
+                return i;
+            }
+        }
+        
+        throw std::runtime_error("Failed to find memory types!");
+    }
+    
+    BufferHandle Graphics::CreateVertexBuffer(gsl::span<Vertex> vertices)
+    {
+        BufferHandle handle = {};
+        
+        VkBufferCreateInfo bufferCreateInfo = {};
+        bufferCreateInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+        bufferCreateInfo.size = sizeof(Vertex) * vertices.size();
+        bufferCreateInfo.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
+        bufferCreateInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        
+        VkResult createBufferResult = vkCreateBuffer(logicalDevice_, &bufferCreateInfo, nullptr, &handle.buffer);
+        if (createBufferResult != VK_SUCCESS)
+        {
+            spdlog::error("Failed to create vertex buffer!");
+            throw std::runtime_error("Failed to create vertex buffer!");
+        }
+        
+        VkMemoryRequirements memoryRequirements;
+        vkGetBufferMemoryRequirements(logicalDevice_, handle.buffer, &memoryRequirements);
+        
+        uint32_t choosenMemoryType = FindMemoryType(memoryRequirements.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        
+        VkMemoryAllocateInfo memoryAllocateInfo = {};
+        memoryAllocateInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+        memoryAllocateInfo.allocationSize = memoryRequirements.size;
+        memoryAllocateInfo.memoryTypeIndex = choosenMemoryType;
+        
+        VkResult memoryAllocationResult = vkAllocateMemory(logicalDevice_, &memoryAllocateInfo, nullptr, &handle.memory);
+        if (memoryAllocationResult != VK_SUCCESS)
+        {
+            spdlog::error("Failed to allocate memory!");
+            throw std::runtime_error("Failed to allocate memory!");
+        }
+        
+        VkResult bindBufferResult = vkBindBufferMemory(logicalDevice_, handle.buffer, handle.memory, 0);
+        if (bindBufferResult != VK_SUCCESS)
+        {
+            spdlog::error("Failed to bind buffer!");
+            DestroyVertexBuffer(handle);
+            throw std::runtime_error("Failed to bind buffer!");
+        }
+        
+        void* data;
+        VkResult mapResult = vkMapMemory(logicalDevice_, handle.memory, 0, bufferCreateInfo.size, 0, &data);
+        if (mapResult != VK_SUCCESS)
+        {
+            spdlog::error("Failed to map memory!");
+            DestroyVertexBuffer(handle);
+            throw std::runtime_error("Failed to map vertex buffer!");
+        }
+        std::memcpy(data, vertices.data(), bufferCreateInfo.size);
+        vkUnmapMemory(logicalDevice_, handle.memory);
+        
+        return handle;
+    }
+    
+    void Graphics::DestroyVertexBuffer(BufferHandle handle)
+    {
+        vkDeviceWaitIdle(logicalDevice_);
+        vkDestroyBuffer(logicalDevice_, handle.buffer, nullptr);
+        vkFreeMemory(logicalDevice_, handle.memory, nullptr);
+    }
+    
 #pragma endregion 
 }
