@@ -31,11 +31,20 @@ namespace veng
         ~Graphics();
         
         bool BeginFrame();
+        void SetModelMatrix(glm::mat4 modelMatrix);
+        void SetViewProjection(glm::mat4 view, glm::mat4 Projection);
         void RenderBuffer(BufferHandle handle, uint32_t vertexCount);
+        void RenderIndexedBuffer(BufferHandle vertexBuffer, BufferHandle indexBuffer, uint32_t indexCount);
         void EndFrame();
         
+        // Buffers
+        BufferHandle CreateBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags properties);
         BufferHandle CreateVertexBuffer(gsl::span<Vertex> vertices);
-        void DestroyVertexBuffer(BufferHandle handle);
+        BufferHandle CreateIndexBuffer(gsl::span<uint32_t> indices);
+        void DestroyBuffer(BufferHandle handle);
+        VkCommandBuffer BeginTransientCommandBuffer();
+        void EndTransientCommandBuffer(VkCommandBuffer buffer);
+        void CreateUniformBuffers();
         
     private:
         
@@ -53,6 +62,10 @@ namespace veng
         void CreateCommandPool();
         void CreateCommandBuffers();
         void CreateSignals();
+        void CreateDescriptorSetLayout();
+        void CreateDescriptorPool();
+        void CreateDescriptorSets();
+        
         void RecreateSwapChain();
         void CleanupSwapChain();
         
@@ -112,9 +125,15 @@ namespace veng
         VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
         VkRenderPass renderPass = VK_NULL_HANDLE;
         VkPipeline graphicsPipeline = VK_NULL_HANDLE;
+        VkDescriptorSetLayout descriptorSetLayout = VK_NULL_HANDLE;
         
         VkCommandPool commandPool = VK_NULL_HANDLE;
         VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
+        
+        VkDescriptorPool descriptorPool = VK_NULL_HANDLE;
+        VkDescriptorSet descriptorSet = VK_NULL_HANDLE;
+        BufferHandle uniformBuffer;
+        void* uniformBufferLocation;
         
         VkSemaphore imageAvailableSignal = VK_NULL_HANDLE;
         std::vector<VkSemaphore> renderFinishedSignals;

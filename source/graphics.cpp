@@ -5,6 +5,7 @@
 #include <spdlog/spdlog.h>
 #include "utilities.h"
 #include "glfw_window.h"
+#include "uniform_transformation.h"
 
 #pragma region VK_FUNCTION_EXT_IMPL
 
@@ -96,6 +97,18 @@ namespace veng
             vkDeviceWaitIdle(logicalDevice_);
             CleanupSwapChain();
             
+            if (descriptorPool != VK_NULL_HANDLE)
+            {
+                vkDestroyDescriptorPool(logicalDevice_, descriptorPool, nullptr);
+            }
+            
+            DestroyBuffer(uniformBuffer);
+            
+            if (descriptorSetLayout != VK_NULL_HANDLE)
+            {
+                vkDestroyDescriptorSetLayout(logicalDevice_, descriptorSetLayout, nullptr);
+            }
+            
             if (stillRenderingFence != VK_NULL_HANDLE)
             {
                 vkDestroyFence(logicalDevice_, stillRenderingFence, nullptr);
@@ -161,11 +174,15 @@ namespace veng
         CreateSwapChain();
         CreateImageViews();
         CreateRenderPass();
+        CreateDescriptorSetLayout();
         CreateGraphicsPipeline();
         CreateFramebuffers();
         CreateCommandPool();
         CreateCommandBuffers();
         CreateSignals();
+        CreateUniformBuffers();
+        CreateDescriptorPool();
+        CreateDescriptorSets();
     }
 
     void Graphics::CreateInstance()
@@ -213,6 +230,79 @@ namespace veng
             spdlog::error("Cannot create instance!");
             std::exit(EXIT_FAILURE);
         }
+    }
+    
+    void Graphics::CreateDescriptorSetLayout()
+    {
+        VkDescriptorSetLayoutBinding uniformLayoutBinding = {};
+        uniformLayoutBinding.binding = 0;
+        uniformLayoutBinding.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+        uniformLayoutBinding.descriptorCount = 1;
+        uniformLayoutBinding.stageFlags = VK_SHADER_STAGE_ALL_GRAPHICS;
+        
+        VkDescriptorSetLayoutCreateInfo layoutCreateInfo = {};
+        layoutCreateInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+        layoutCreateInfo.bindingCount = 1;
+        layoutCreateInfo.pBindings = &uniformLayoutBinding;
+        
+        VkResult createDescriptorSetLayoutResult = vkCreateDescriptorSetLayout(logicalDevice_, &layoutCreateInfo, nullptr, &descriptorSetLayout);
+        if (createDescriptorSetLayoutResult != VK_SUCCESS)
+        {
+            spdlog::error("Cannot create descriptor set layout!");
+            std::exit(EXIT_FAILURE);
+        }
+    }
+    
+    void Graphics::CreateDescriptorPool()
+    {
+        VkDescriptorPoolSize descriptorPoolSize = {};
+        descriptorPoolSize.type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+        descriptorPoolSize.descriptorCount = 1;
+        
+        VkDescriptorPoolCreateInfo descriptorPoolCreateInfo = {};
+        descriptorPoolCreateInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+        descriptorPoolCreateInfo.poolSizeCount = 1;
+        descriptorPoolCreateInfo.pPoolSizes = &descriptorPoolSize;
+        descriptorPoolCreateInfo.maxSets = 1;
+        
+        VkResult createDescriptorPoolResult = vkCreateDescriptorPool(logicalDevice_, &descriptorPoolCreateInfo, nullptr, &descriptorPool);
+        if (createDescriptorPoolResult != VK_SUCCESS)
+        {
+            spdlog::error("Cannot create descriptor pool!");
+            std::exit(EXIT_FAILURE);
+        }
+    }
+    
+    void Graphics::CreateDescriptorSets()
+    {
+        VkDescriptorSetAllocateInfo descriptorSetAllocateInfo = {};
+        descriptorSetAllocateInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+        descriptorSetAllocateInfo.descriptorPool = descriptorPool;
+        descriptorSetAllocateInfo.descriptorSetCount = 1;
+        descriptorSetAllocateInfo.pSetLayouts = &descriptorSetLayout;
+        
+        VkResult result = vkAllocateDescriptorSets(logicalDevice_, &descriptorSetAllocateInfo, &descriptorSet);
+        if (result != VK_SUCCESS)
+        {
+            spdlog::error("Cannot create descriptor set!");
+            std::exit(EXIT_FAILURE);
+        }
+        
+        VkDescriptorBufferInfo bufferInfo = {};
+        bufferInfo.buffer = uniformBuffer.buffer;
+        bufferInfo.offset = 0;
+        bufferInfo.range = sizeof(UniformTransformations);
+        
+        VkWriteDescriptorSet writeDescriptorSet = {};
+        writeDescriptorSet.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        writeDescriptorSet.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+        writeDescriptorSet.dstSet = descriptorSet;
+        writeDescriptorSet.dstBinding = 0;
+        writeDescriptorSet.dstArrayElement = 0;
+        writeDescriptorSet.descriptorCount = 1;
+        writeDescriptorSet.pBufferInfo = &bufferInfo;
+        
+        vkUpdateDescriptorSets(logicalDevice_, 1, &writeDescriptorSet, 0, nullptr);
     }
 
     void Graphics::SetupDebugMessenger()
@@ -861,6 +951,16 @@ namespace veng
         VkPipelineLayoutCreateInfo layoutInfo = {};
         layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
         
+        VkPushConstantRange modelMatrixRange = {};
+        modelMatrixRange.offset = 0;
+        modelMatrixRange.size = sizeof(glm::mat4);
+        modelMatrixRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+        
+        layoutInfo.pushConstantRangeCount = 1;
+        layoutInfo.pPushConstantRanges = &modelMatrixRange;
+        layoutInfo.setLayoutCount = 1;
+        layoutInfo.pSetLayouts = &descriptorSetLayout;
+        
         VkResult layoutResult = vkCreatePipelineLayout(logicalDevice_, &layoutInfo, nullptr, &pipelineLayout);
         
         if (layoutResult != VK_SUCCESS)
@@ -945,7 +1045,19 @@ namespace veng
             throw std::runtime_error("Failed to reset fence!");
         }
         BeginCommands();
+        SetModelMatrix(glm::mat4(1.0f));
         return true;
+    }
+    
+    void Graphics::SetModelMatrix(glm::mat4 modelMatrix)
+    {
+        vkCmdPushConstants(commandBuffer, pipelineLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(glm::mat4), &modelMatrix);
+    }
+    
+    void Graphics::SetViewProjection(glm::mat4 view, glm::mat4 Projection)
+    {
+        UniformTransformations transformations(view, Projection);
+        std::memcpy(uniformBufferLocation, &transformations, sizeof(transformations));
     }
     
     void Graphics::CreateFramebuffers()
@@ -1054,8 +1166,18 @@ namespace veng
     void Graphics::RenderBuffer(BufferHandle handle, uint32_t vertexCount)
     {
         VkDeviceSize offset = 0;
+        vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 1, &descriptorSet, 0, nullptr);
         vkCmdBindVertexBuffers(commandBuffer, 0, 1, &handle.buffer, &offset);
         vkCmdDraw(commandBuffer, vertexCount, 1, 0, 0);
+    }
+    
+    void Graphics::RenderIndexedBuffer(BufferHandle vertexBuffer, BufferHandle indexBuffer, uint32_t indexCount)
+    {
+        VkDeviceSize offset = 0;
+        vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 1, &descriptorSet, 0, nullptr);
+        vkCmdBindVertexBuffers(commandBuffer, 0, 1, &vertexBuffer.buffer, &offset);
+        vkCmdBindIndexBuffer(commandBuffer, indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT32);
+        vkCmdDrawIndexed(commandBuffer, indexCount, 1, 0, 0, 0);
     }
     
     void Graphics::CreateSignals()
@@ -1157,14 +1279,14 @@ namespace veng
         throw std::runtime_error("Failed to find memory types!");
     }
     
-    BufferHandle Graphics::CreateVertexBuffer(gsl::span<Vertex> vertices)
+    BufferHandle Graphics::CreateBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags properties)
     {
         BufferHandle handle = {};
         
         VkBufferCreateInfo bufferCreateInfo = {};
         bufferCreateInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-        bufferCreateInfo.size = sizeof(Vertex) * vertices.size();
-        bufferCreateInfo.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
+        bufferCreateInfo.size = size;
+        bufferCreateInfo.usage = usage;
         bufferCreateInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
         
         VkResult createBufferResult = vkCreateBuffer(logicalDevice_, &bufferCreateInfo, nullptr, &handle.buffer);
@@ -1177,7 +1299,7 @@ namespace veng
         VkMemoryRequirements memoryRequirements;
         vkGetBufferMemoryRequirements(logicalDevice_, handle.buffer, &memoryRequirements);
         
-        uint32_t choosenMemoryType = FindMemoryType(memoryRequirements.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        uint32_t choosenMemoryType = FindMemoryType(memoryRequirements.memoryTypeBits, properties);
         
         VkMemoryAllocateInfo memoryAllocateInfo = {};
         memoryAllocateInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
@@ -1195,30 +1317,157 @@ namespace veng
         if (bindBufferResult != VK_SUCCESS)
         {
             spdlog::error("Failed to bind buffer!");
-            DestroyVertexBuffer(handle);
+            DestroyBuffer(handle);
             throw std::runtime_error("Failed to bind buffer!");
         }
-        
-        void* data;
-        VkResult mapResult = vkMapMemory(logicalDevice_, handle.memory, 0, bufferCreateInfo.size, 0, &data);
-        if (mapResult != VK_SUCCESS)
-        {
-            spdlog::error("Failed to map memory!");
-            DestroyVertexBuffer(handle);
-            throw std::runtime_error("Failed to map vertex buffer!");
-        }
-        std::memcpy(data, vertices.data(), bufferCreateInfo.size);
-        vkUnmapMemory(logicalDevice_, handle.memory);
         
         return handle;
     }
     
-    void Graphics::DestroyVertexBuffer(BufferHandle handle)
+    BufferHandle Graphics::CreateVertexBuffer(gsl::span<Vertex> vertices)
+    {
+        VkDeviceSize size = sizeof(Vertex) * vertices.size();
+        BufferHandle stagingHandle = CreateBuffer(size, 
+            VK_BUFFER_USAGE_TRANSFER_SRC_BIT, 
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        
+        void* data;
+        VkResult mapResult = vkMapMemory(logicalDevice_, stagingHandle.memory, 0, size, 0, &data);
+        if (mapResult != VK_SUCCESS)
+        {
+            spdlog::error("Failed to map memory!");
+            DestroyBuffer(stagingHandle);
+            throw std::runtime_error("Failed to map vertex buffer!");
+        }
+        std::memcpy(data, vertices.data(), size);
+        vkUnmapMemory(logicalDevice_, stagingHandle.memory);
+        
+        BufferHandle gpuHandle = CreateBuffer(size, 
+            VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, 
+            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        
+        VkCommandBuffer transientCommands = BeginTransientCommandBuffer();
+        VkBufferCopy copyInfo = {};
+        copyInfo.srcOffset = 0;
+        copyInfo.dstOffset = 0;
+        copyInfo.size = size;
+        
+        vkCmdCopyBuffer(transientCommands, stagingHandle.buffer, gpuHandle.buffer, 1, &copyInfo);
+        
+        EndTransientCommandBuffer(transientCommands);
+        DestroyBuffer(stagingHandle);
+        
+        return gpuHandle;
+    }
+    
+    BufferHandle Graphics::CreateIndexBuffer(gsl::span<uint32_t> indices)
+    {
+        VkDeviceSize size = sizeof(uint32_t) * indices.size();
+        BufferHandle stagingHandle = CreateBuffer(size, 
+            VK_BUFFER_USAGE_TRANSFER_SRC_BIT, 
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        
+        void* data;
+        VkResult mapResult = vkMapMemory(logicalDevice_, stagingHandle.memory, 0, size, 0, &data);
+        if (mapResult != VK_SUCCESS)
+        {
+            spdlog::error("Failed to map memory!");
+            DestroyBuffer(stagingHandle);
+            throw std::runtime_error("Failed to map vertex buffer!");
+        }
+        std::memcpy(data, indices.data(), size);
+        vkUnmapMemory(logicalDevice_, stagingHandle.memory);
+        
+        BufferHandle gpuHandle = CreateBuffer(size, 
+            VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, 
+            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        
+        VkCommandBuffer transientCommands = BeginTransientCommandBuffer();
+        VkBufferCopy copyInfo = {};
+        copyInfo.srcOffset = 0;
+        copyInfo.dstOffset = 0;
+        copyInfo.size = size;
+        
+        vkCmdCopyBuffer(transientCommands, stagingHandle.buffer, gpuHandle.buffer, 1, &copyInfo);
+        
+        EndTransientCommandBuffer(transientCommands);
+        DestroyBuffer(stagingHandle);
+        
+        return gpuHandle;
+    }
+    
+    void Graphics::DestroyBuffer(BufferHandle handle)
     {
         vkDeviceWaitIdle(logicalDevice_);
         vkDestroyBuffer(logicalDevice_, handle.buffer, nullptr);
         vkFreeMemory(logicalDevice_, handle.memory, nullptr);
     }
     
+    VkCommandBuffer Graphics::BeginTransientCommandBuffer()
+    {
+        VkCommandBufferAllocateInfo allocateInfo = {};
+        allocateInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+        allocateInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        allocateInfo.commandPool = commandPool;
+        allocateInfo.commandBufferCount = 1;
+        
+        VkCommandBuffer buffer;
+        VkResult allocateInfoResult = vkAllocateCommandBuffers(logicalDevice_, &allocateInfo, &buffer);
+        if (allocateInfoResult != VK_SUCCESS)
+        {
+            spdlog::error("Failed to allocate command buffers!");
+            throw std::runtime_error("Failed to allocate command buffers!");
+        }
+        
+        VkCommandBufferBeginInfo commandBufferBeginInfo = {};
+        commandBufferBeginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+        commandBufferBeginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        
+        VkResult beginInfoResult = vkBeginCommandBuffer(buffer, &commandBufferBeginInfo);
+        if (beginInfoResult != VK_SUCCESS)
+        {
+            spdlog::error("Failed to begin command buffer!");
+            throw std::runtime_error("Failed to begin command buffer!");
+        }
+        
+        return buffer;
+    }
+    
+    void Graphics::EndTransientCommandBuffer(VkCommandBuffer buffer)
+    {
+        vkEndCommandBuffer(buffer);
+        
+        VkSubmitInfo submitInfo = {};
+        submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+        submitInfo.commandBufferCount = 1;
+        submitInfo.pCommandBuffers = &buffer;
+        
+        VkResult submitResult = vkQueueSubmit(graphicsQueue_, 1, &submitInfo, VK_NULL_HANDLE);
+        if (submitResult != VK_SUCCESS)
+        {
+            spdlog::error("Failed to submit command buffer!");
+            throw std::runtime_error("Failed to submit command buffer!");
+        }
+        
+        vkQueueWaitIdle(graphicsQueue_);
+        vkFreeCommandBuffers(logicalDevice_, commandPool, 1, &buffer);
+    }
+    
+    void Graphics::CreateUniformBuffers()
+    {
+        VkDeviceSize bufferSize = sizeof(UniformTransformations);
+        uniformBuffer = CreateBuffer(bufferSize, 
+            VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, 
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        
+        VkResult mapResult = vkMapMemory(logicalDevice_, uniformBuffer.memory, 0, bufferSize, 0, &uniformBufferLocation);
+        if (mapResult != VK_SUCCESS)
+        {
+            spdlog::error("Failed to map uniform buffer!");
+            throw std::runtime_error("Failed to map uniform buffer!");
+        }
+        
+        
+    }
 #pragma endregion 
 }
