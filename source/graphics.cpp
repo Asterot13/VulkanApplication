@@ -5,6 +5,7 @@
 #include <spdlog/spdlog.h>
 #include "utilities.h"
 #include "glfw_window.h"
+#include "stb_image.h"
 #include "uniform_transformation.h"
 
 #pragma region VK_FUNCTION_EXT_IMPL
@@ -97,16 +98,31 @@ namespace veng
             vkDeviceWaitIdle(logicalDevice_);
             CleanupSwapChain();
             
-            if (descriptorPool != VK_NULL_HANDLE)
+            if (textureSampler != VK_NULL_HANDLE)
             {
-                vkDestroyDescriptorPool(logicalDevice_, descriptorPool, nullptr);
+                vkDestroySampler(logicalDevice_, textureSampler, nullptr);
+            }
+            
+            if (texturePool != VK_NULL_HANDLE)
+            {
+                vkDestroyDescriptorPool(logicalDevice_, texturePool, nullptr);
+            }
+            
+            if (uniformPool != VK_NULL_HANDLE)
+            {
+                vkDestroyDescriptorPool(logicalDevice_, uniformPool, nullptr);
             }
             
             DestroyBuffer(uniformBuffer);
             
-            if (descriptorSetLayout != VK_NULL_HANDLE)
+            if (textureSetLayout != VK_NULL_HANDLE)
             {
-                vkDestroyDescriptorSetLayout(logicalDevice_, descriptorSetLayout, nullptr);
+                vkDestroyDescriptorSetLayout(logicalDevice_, textureSetLayout, nullptr);
+            }
+            
+            if (uniformSetLayout != VK_NULL_HANDLE)
+            {
+                vkDestroyDescriptorSetLayout(logicalDevice_, uniformSetLayout, nullptr);
             }
             
             if (stillRenderingFence != VK_NULL_HANDLE)
@@ -174,15 +190,16 @@ namespace veng
         CreateSwapChain();
         CreateImageViews();
         CreateRenderPass();
-        CreateDescriptorSetLayout();
+        CreateDescriptorSetLayouts();
         CreateGraphicsPipeline();
         CreateFramebuffers();
         CreateCommandPool();
         CreateCommandBuffers();
         CreateSignals();
         CreateUniformBuffers();
-        CreateDescriptorPool();
+        CreateDescriptorPools();
         CreateDescriptorSets();
+        CreateTextureSampler();
     }
 
     void Graphics::CreateInstance()
@@ -232,43 +249,86 @@ namespace veng
         }
     }
     
-    void Graphics::CreateDescriptorSetLayout()
+    void Graphics::CreateDescriptorSetLayouts()
     {
+        // Uniform
         VkDescriptorSetLayoutBinding uniformLayoutBinding = {};
         uniformLayoutBinding.binding = 0;
         uniformLayoutBinding.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
         uniformLayoutBinding.descriptorCount = 1;
         uniformLayoutBinding.stageFlags = VK_SHADER_STAGE_ALL_GRAPHICS;
         
-        VkDescriptorSetLayoutCreateInfo layoutCreateInfo = {};
-        layoutCreateInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-        layoutCreateInfo.bindingCount = 1;
-        layoutCreateInfo.pBindings = &uniformLayoutBinding;
+        VkDescriptorSetLayoutCreateInfo uniformLayoutCreateInfo = {};
+        uniformLayoutCreateInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+        uniformLayoutCreateInfo.bindingCount = 1;
+        uniformLayoutCreateInfo.pBindings = &uniformLayoutBinding;
         
-        VkResult createDescriptorSetLayoutResult = vkCreateDescriptorSetLayout(logicalDevice_, &layoutCreateInfo, nullptr, &descriptorSetLayout);
-        if (createDescriptorSetLayoutResult != VK_SUCCESS)
+        VkResult createUniformDescriptorSetLayoutResult = vkCreateDescriptorSetLayout(logicalDevice_, &uniformLayoutCreateInfo, nullptr, &uniformSetLayout);
+        if (createUniformDescriptorSetLayoutResult != VK_SUCCESS)
         {
-            spdlog::error("Cannot create descriptor set layout!");
+            spdlog::error("Cannot create uniform descriptor set layout!");
+            std::exit(EXIT_FAILURE);
+        }
+        
+        // Texture
+        VkDescriptorSetLayoutBinding textureLayoutBinding = {};
+        textureLayoutBinding.binding = 0;
+        textureLayoutBinding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        textureLayoutBinding.descriptorCount = 1;
+        textureLayoutBinding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+        
+        VkDescriptorSetLayoutCreateInfo textureLayoutCreateInfo = {};
+        textureLayoutCreateInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+        textureLayoutCreateInfo.bindingCount = 1;
+        textureLayoutCreateInfo.pBindings = &textureLayoutBinding;
+        
+        VkResult createTextureDescriptorSetLayoutResult = vkCreateDescriptorSetLayout(logicalDevice_, &textureLayoutCreateInfo, nullptr, &textureSetLayout);
+        if (createTextureDescriptorSetLayoutResult != VK_SUCCESS)
+        {
+            spdlog::error("Cannot create texture descriptor set layout!");
             std::exit(EXIT_FAILURE);
         }
     }
     
-    void Graphics::CreateDescriptorPool()
+    void Graphics::CreateDescriptorPools()
     {
-        VkDescriptorPoolSize descriptorPoolSize = {};
-        descriptorPoolSize.type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-        descriptorPoolSize.descriptorCount = 1;
+        // Uniform
+        VkDescriptorPoolSize uniformPoolSize = {};
+        uniformPoolSize.type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+        uniformPoolSize.descriptorCount = 1;
         
-        VkDescriptorPoolCreateInfo descriptorPoolCreateInfo = {};
-        descriptorPoolCreateInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-        descriptorPoolCreateInfo.poolSizeCount = 1;
-        descriptorPoolCreateInfo.pPoolSizes = &descriptorPoolSize;
-        descriptorPoolCreateInfo.maxSets = 1;
+        VkDescriptorPoolCreateInfo uniformPoolCreateInfo = {};
+        uniformPoolCreateInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+        uniformPoolCreateInfo.poolSizeCount = 1;
+        uniformPoolCreateInfo.pPoolSizes = &uniformPoolSize;
+        uniformPoolCreateInfo.maxSets = 1;
         
-        VkResult createDescriptorPoolResult = vkCreateDescriptorPool(logicalDevice_, &descriptorPoolCreateInfo, nullptr, &descriptorPool);
-        if (createDescriptorPoolResult != VK_SUCCESS)
+        VkResult createUniformPoolResult = vkCreateDescriptorPool(logicalDevice_, &uniformPoolCreateInfo, nullptr, &uniformPool);
+        if (createUniformPoolResult != VK_SUCCESS)
         {
-            spdlog::error("Cannot create descriptor pool!");
+            spdlog::error("Cannot create uniform pool!");
+            std::exit(EXIT_FAILURE);
+        }
+        
+        // Texture
+        VkPhysicalDeviceProperties properties = {};
+        vkGetPhysicalDeviceProperties(physicalDevice_, &properties);
+        
+        VkDescriptorPoolSize texturePoolSize = {};
+        texturePoolSize.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        texturePoolSize.descriptorCount = properties.limits.maxDescriptorSetSamplers;
+        
+        VkDescriptorPoolCreateInfo texturePoolCreateInfo = {};
+        texturePoolCreateInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+        texturePoolCreateInfo.poolSizeCount = 1;
+        texturePoolCreateInfo.pPoolSizes = &texturePoolSize;
+        texturePoolCreateInfo.maxSets = properties.limits.maxDescriptorSetSamplers;
+        texturePoolCreateInfo.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
+        
+        VkResult createTexturePoolResult = vkCreateDescriptorPool(logicalDevice_, &texturePoolCreateInfo, nullptr, &texturePool);
+        if (createTexturePoolResult != VK_SUCCESS)
+        {
+            spdlog::error("Cannot create texture pool!");
             std::exit(EXIT_FAILURE);
         }
     }
@@ -277,11 +337,11 @@ namespace veng
     {
         VkDescriptorSetAllocateInfo descriptorSetAllocateInfo = {};
         descriptorSetAllocateInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-        descriptorSetAllocateInfo.descriptorPool = descriptorPool;
+        descriptorSetAllocateInfo.descriptorPool = uniformPool;
         descriptorSetAllocateInfo.descriptorSetCount = 1;
-        descriptorSetAllocateInfo.pSetLayouts = &descriptorSetLayout;
+        descriptorSetAllocateInfo.pSetLayouts = &uniformSetLayout;
         
-        VkResult result = vkAllocateDescriptorSets(logicalDevice_, &descriptorSetAllocateInfo, &descriptorSet);
+        VkResult result = vkAllocateDescriptorSets(logicalDevice_, &descriptorSetAllocateInfo, &uniformSet);
         if (result != VK_SUCCESS)
         {
             spdlog::error("Cannot create descriptor set!");
@@ -296,7 +356,7 @@ namespace veng
         VkWriteDescriptorSet writeDescriptorSet = {};
         writeDescriptorSet.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         writeDescriptorSet.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-        writeDescriptorSet.dstSet = descriptorSet;
+        writeDescriptorSet.dstSet = uniformSet;
         writeDescriptorSet.dstBinding = 0;
         writeDescriptorSet.dstArrayElement = 0;
         writeDescriptorSet.descriptorCount = 1;
@@ -716,6 +776,34 @@ namespace veng
         vkGetSwapchainImagesKHR(logicalDevice_, swapChain_, &actualImageCount, swapChainImages_.data());
     }
     
+    VkImageView Graphics::CreateImageView(VkImage image, VkFormat format)
+    {
+        VkImageViewCreateInfo imageViewCreateInfo = {};
+        imageViewCreateInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+        imageViewCreateInfo.image = image;
+        imageViewCreateInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        imageViewCreateInfo.format = format;
+        imageViewCreateInfo.components.r = VK_COMPONENT_SWIZZLE_IDENTITY;
+        imageViewCreateInfo.components.g = VK_COMPONENT_SWIZZLE_IDENTITY;
+        imageViewCreateInfo.components.b = VK_COMPONENT_SWIZZLE_IDENTITY;
+        imageViewCreateInfo.components.a = VK_COMPONENT_SWIZZLE_IDENTITY;
+        imageViewCreateInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        imageViewCreateInfo.subresourceRange.baseMipLevel = 0;
+        imageViewCreateInfo.subresourceRange.levelCount = 1;
+        imageViewCreateInfo.subresourceRange.baseArrayLayer = 0;
+        imageViewCreateInfo.subresourceRange.layerCount = 1;
+        
+        VkImageView view;
+        VkResult result = vkCreateImageView(logicalDevice_, &imageViewCreateInfo, nullptr, &view);
+        if (result != VK_SUCCESS)
+        {
+            spdlog::error("Failed to create image view!");
+            std::exit(EXIT_FAILURE);
+        }
+        
+        return view;
+    }
+    
     void Graphics::CreateImageViews()
     {
         swapChainImageViews_.resize(swapChainImages_.size());
@@ -723,27 +811,7 @@ namespace veng
         
         for (VkImage image : swapChainImages_)
         {
-            VkImageViewCreateInfo imageViewCreateInfo = {};
-            imageViewCreateInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-            imageViewCreateInfo.image = image;
-            imageViewCreateInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
-            imageViewCreateInfo.format = surfaceFormat.format;
-            imageViewCreateInfo.components.r = VK_COMPONENT_SWIZZLE_IDENTITY;
-            imageViewCreateInfo.components.g = VK_COMPONENT_SWIZZLE_IDENTITY;
-            imageViewCreateInfo.components.b = VK_COMPONENT_SWIZZLE_IDENTITY;
-            imageViewCreateInfo.components.a = VK_COMPONENT_SWIZZLE_IDENTITY;
-            imageViewCreateInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-            imageViewCreateInfo.subresourceRange.baseMipLevel = 0;
-            imageViewCreateInfo.subresourceRange.levelCount = 1;
-            imageViewCreateInfo.subresourceRange.baseArrayLayer = 0;
-            imageViewCreateInfo.subresourceRange.layerCount = 1;
-            
-            VkResult result = vkCreateImageView(logicalDevice_, &imageViewCreateInfo, nullptr, &*imageViewIt);
-            if (result != VK_SUCCESS)
-            {
-                spdlog::error("Failed to create image view!");
-                std::exit(EXIT_FAILURE);
-            }
+            *imageViewIt = CreateImageView(image, surfaceFormat.format);
             
             ++imageViewIt;
         }
@@ -956,10 +1024,11 @@ namespace veng
         modelMatrixRange.size = sizeof(glm::mat4);
         modelMatrixRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
         
+        std::array<VkDescriptorSetLayout, 2> descriptorSetLayouts = { uniformSetLayout, textureSetLayout };
         layoutInfo.pushConstantRangeCount = 1;
         layoutInfo.pPushConstantRanges = &modelMatrixRange;
-        layoutInfo.setLayoutCount = 1;
-        layoutInfo.pSetLayouts = &descriptorSetLayout;
+        layoutInfo.setLayoutCount = descriptorSetLayouts.size();
+        layoutInfo.pSetLayouts = descriptorSetLayouts.data();
         
         VkResult layoutResult = vkCreatePipelineLayout(logicalDevice_, &layoutInfo, nullptr, &pipelineLayout);
         
@@ -1166,7 +1235,7 @@ namespace veng
     void Graphics::RenderBuffer(BufferHandle handle, uint32_t vertexCount)
     {
         VkDeviceSize offset = 0;
-        vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 1, &descriptorSet, 0, nullptr);
+        vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 1, &uniformSet, 0, nullptr);
         vkCmdBindVertexBuffers(commandBuffer, 0, 1, &handle.buffer, &offset);
         vkCmdDraw(commandBuffer, vertexCount, 1, 0, 0);
     }
@@ -1174,7 +1243,7 @@ namespace veng
     void Graphics::RenderIndexedBuffer(BufferHandle vertexBuffer, BufferHandle indexBuffer, uint32_t indexCount)
     {
         VkDeviceSize offset = 0;
-        vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 1, &descriptorSet, 0, nullptr);
+        vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 1, &uniformSet, 0, nullptr);
         vkCmdBindVertexBuffers(commandBuffer, 0, 1, &vertexBuffer.buffer, &offset);
         vkCmdBindIndexBuffer(commandBuffer, indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT32);
         vkCmdDrawIndexed(commandBuffer, indexCount, 1, 0, 0, 0);
@@ -1470,4 +1539,229 @@ namespace veng
         
     }
 #pragma endregion 
+    
+#pragma region TEXTURE
+    
+    void Graphics::CreateTextureSampler()
+    {
+        VkSamplerCreateInfo samplerInfo = {};
+        samplerInfo.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+        samplerInfo.magFilter = VK_FILTER_LINEAR;
+        samplerInfo.minFilter = VK_FILTER_LINEAR;
+        samplerInfo.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        samplerInfo.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        samplerInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+        samplerInfo.anisotropyEnable = VK_FALSE;
+        samplerInfo.borderColor = VK_BORDER_COLOR_INT_OPAQUE_BLACK;
+        samplerInfo.unnormalizedCoordinates = VK_FALSE;
+        samplerInfo.compareEnable = VK_FALSE;
+        samplerInfo.compareOp = VK_COMPARE_OP_ALWAYS;
+        samplerInfo.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+        samplerInfo.mipLodBias = 0.0f;
+        samplerInfo.minLod = 0.0f;
+        samplerInfo.maxLod = 0.0f;
+        samplerInfo.maxAnisotropy = 1.0f;
+        
+        VkResult samplerCreateResult = vkCreateSampler(logicalDevice_, &samplerInfo, nullptr, &textureSampler);
+        if (samplerCreateResult != VK_SUCCESS)
+        {
+            spdlog::error("Failed to create texture sampler!");
+            std::exit(EXIT_FAILURE);
+        }
+    }
+    
+    TextureHandle Graphics::CreateTexture(gsl::czstring path)
+    {
+        glm::ivec2 imageExtents;
+        int32_t channels;
+        std::vector<uint8_t> imageFileData = ReadFile(path);
+        stbi_uc* pixelData = stbi_load_from_memory(imageFileData.data(), imageFileData.size(), &imageExtents.x, &imageExtents.y, &channels, STBI_rgb_alpha);
+        
+        VkDeviceSize bufferSize = imageExtents.x * imageExtents.y * 4;
+        BufferHandle stagingBuffer = CreateBuffer(bufferSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        
+        void* data_location;
+        VkResult mapMemoryResult = vkMapMemory(logicalDevice_, stagingBuffer.memory, 0, bufferSize, 0, &data_location);
+        if (mapMemoryResult != VK_SUCCESS)
+        {
+            spdlog::error("Failed to map staging buffer!");
+            throw std::runtime_error("Failed to map staging buffer!");
+        }
+        
+        std::memcpy(data_location, pixelData, bufferSize);
+        vkUnmapMemory(logicalDevice_, stagingBuffer.memory);
+        
+        stbi_image_free(pixelData);
+        
+        TextureHandle handle = CreateImage(imageExtents, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        TransitionImageLayout(handle.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        CopyBufferToImage(stagingBuffer.buffer, handle.image, imageExtents);
+        TransitionImageLayout(handle.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        
+        handle.image_view = CreateImageView(handle.image, VK_FORMAT_R8G8B8A8_SRGB);
+        
+        VkDescriptorSetAllocateInfo descriptorSetAllocateInfo = {};
+        descriptorSetAllocateInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+        descriptorSetAllocateInfo.descriptorPool = texturePool;
+        descriptorSetAllocateInfo.descriptorSetCount = 1;
+        descriptorSetAllocateInfo.pSetLayouts = &textureSetLayout;
+        
+        VkResult result = vkAllocateDescriptorSets(logicalDevice_, &descriptorSetAllocateInfo, &handle.set);
+        if (result != VK_SUCCESS)
+        {
+            spdlog::error("Cannot create handle descriptor set!");
+            std::exit(EXIT_FAILURE);
+        }
+        
+        VkDescriptorImageInfo imageInfo = {};
+        imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        imageInfo.imageView = handle.image_view;
+        imageInfo.sampler = textureSampler;
+        
+        VkWriteDescriptorSet descriptorWrite = {};
+        descriptorWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        descriptorWrite.dstSet = handle.set;
+        descriptorWrite.dstBinding = 0;
+        descriptorWrite.dstArrayElement = 0;
+        descriptorWrite.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        descriptorWrite.descriptorCount = 1;
+        descriptorWrite.pImageInfo = &imageInfo;
+        
+        vkUpdateDescriptorSets(logicalDevice_, 1, &descriptorWrite, 0, nullptr);
+        
+        DestroyBuffer(stagingBuffer);
+        return handle;
+    }
+    
+    TextureHandle Graphics::CreateImage(glm::ivec2 size, VkBufferUsageFlags usage, VkMemoryPropertyFlags properties)
+    {
+        TextureHandle handle = {};
+        
+        VkImageCreateInfo imageCreateInfo = {};
+        imageCreateInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+        imageCreateInfo.usage = usage;
+        imageCreateInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        imageCreateInfo.imageType = VK_IMAGE_TYPE_2D;
+        imageCreateInfo.extent.width = size.x;
+        imageCreateInfo.extent.height = size.y;
+        imageCreateInfo.extent.depth = 1;
+        imageCreateInfo.mipLevels = 1;
+        imageCreateInfo.arrayLayers = 1;
+        imageCreateInfo.format = VK_FORMAT_R8G8B8A8_SRGB;
+        imageCreateInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
+        imageCreateInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        imageCreateInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+        imageCreateInfo.flags = 0;
+        
+        VkResult createBufferResult = vkCreateImage(logicalDevice_, &imageCreateInfo, nullptr, &handle.image);
+        if (createBufferResult != VK_SUCCESS)
+        {
+            spdlog::error("Failed to create vertex buffer!");
+            throw std::runtime_error("Failed to create vertex buffer!");
+        }
+        
+        VkMemoryRequirements memoryRequirements;
+        vkGetImageMemoryRequirements(logicalDevice_, handle.image, &memoryRequirements);
+        
+        uint32_t choosenMemoryType = FindMemoryType(memoryRequirements.memoryTypeBits, properties);
+        
+        VkMemoryAllocateInfo memoryAllocateInfo = {};
+        memoryAllocateInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+        memoryAllocateInfo.allocationSize = memoryRequirements.size;
+        memoryAllocateInfo.memoryTypeIndex = choosenMemoryType;
+        
+        VkResult memoryAllocationResult = vkAllocateMemory(logicalDevice_, &memoryAllocateInfo, nullptr, &handle.memory);
+        if (memoryAllocationResult != VK_SUCCESS)
+        {
+            spdlog::error("Failed to allocate memory!");
+            DestroyTexture(handle);
+            throw std::runtime_error("Failed to allocate memory!");
+        }
+        
+        VkResult bindImageResult = vkBindImageMemory(logicalDevice_, handle.image, handle.memory, 0);
+        if (bindImageResult != VK_SUCCESS)
+        {
+            spdlog::error("Failed to bind buffer!");
+            DestroyTexture(handle);
+            throw std::runtime_error("Failed to bind buffer!");
+        }
+        
+        return handle;
+    }
+    
+    void Graphics::TransitionImageLayout(VkImage image, VkImageLayout oldLayout, VkImageLayout newLayout)
+    {
+        VkCommandBuffer localCommandBuffer = BeginTransientCommandBuffer();
+        
+        VkImageMemoryBarrier barrier = {};
+        barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        barrier.oldLayout = oldLayout;
+        barrier.newLayout = newLayout;
+        barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.image = image;
+        barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        barrier.subresourceRange.baseArrayLayer = 0;
+        barrier.subresourceRange.baseMipLevel = 0;
+        barrier.subresourceRange.layerCount = 1;
+        barrier.subresourceRange.levelCount = 1;
+        
+        VkPipelineStageFlags sourceStage;
+        VkPipelineStageFlags destinationStage;
+        
+        if (oldLayout == VK_IMAGE_LAYOUT_UNDEFINED && newLayout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
+        {
+            barrier.srcAccessMask = 0;
+            barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+            sourceStage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+            destinationStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+        }
+        else if (oldLayout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL && newLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+        {
+            barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+            barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+            sourceStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+            destinationStage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        }
+        
+        vkCmdPipelineBarrier(localCommandBuffer, sourceStage, destinationStage, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+        
+        EndTransientCommandBuffer(localCommandBuffer);
+    }
+    
+    void Graphics::CopyBufferToImage(VkBuffer buffer, VkImage image, glm::ivec2 imageSize)
+    {
+        VkCommandBuffer localCommandBuffer = BeginTransientCommandBuffer();
+        
+        VkBufferImageCopy region = {};
+        region.bufferOffset = 0;
+        region.bufferRowLength = 0;
+        region.bufferImageHeight = 0;
+        region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        region.imageSubresource.mipLevel = 0;
+        region.imageSubresource.baseArrayLayer = 0;
+        region.imageSubresource.layerCount = 1;
+        region.imageOffset = { 0, 0, 0 };
+        region.imageExtent = { static_cast<uint32_t>(imageSize.x), static_cast<uint32_t>(imageSize.y), 1 };
+        
+        vkCmdCopyBufferToImage(localCommandBuffer, buffer, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+        
+        EndTransientCommandBuffer(localCommandBuffer);
+    }
+    
+    void Graphics::DestroyTexture(TextureHandle handle)
+    {
+        vkDeviceWaitIdle(logicalDevice_);
+        vkFreeDescriptorSets(logicalDevice_, texturePool, 1, &handle.set);
+        vkDestroyImageView(logicalDevice_, handle.image_view, nullptr);
+        vkDestroyImage(logicalDevice_, handle.image, nullptr);
+        vkFreeMemory(logicalDevice_, handle.memory, nullptr);
+    }
+    
+    void Graphics::SetTexture(TextureHandle handle)
+    {
+        vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 1, 1, &handle.set, 0, nullptr);
+    }
+    
+#pragma endregion
 }

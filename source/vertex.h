@@ -6,8 +6,11 @@ namespace veng
 {
     struct Vertex
     {
+        Vertex() : position(glm::vec3(0.0f)), uv(glm::vec2(0.0f)) {}
+        Vertex(glm::vec3 _position, glm::vec2 _uv) : position(_position), uv(_uv) {}
+        
         glm::vec3 position;
-        glm::vec3 color;
+        glm::vec2 uv;
         
         static VkVertexInputBindingDescription GetBindingDescription()
         {
@@ -28,8 +31,8 @@ namespace veng
             
             attributeDescriptions[1].binding = 0;
             attributeDescriptions[1].location = 1;
-            attributeDescriptions[1].format = VK_FORMAT_R32G32B32_SFLOAT;
-            attributeDescriptions[1].offset = offsetof(Vertex, color);
+            attributeDescriptions[1].format = VK_FORMAT_R32G32_SFLOAT;
+            attributeDescriptions[1].offset = offsetof(Vertex, uv);
             
             return attributeDescriptions;
         }

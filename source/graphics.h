@@ -1,6 +1,7 @@
 ﻿#pragma once
 #include "vertex.h"
 #include "buffer_handle.h"
+#include "texture_handle.h"
 
 namespace veng
 {
@@ -46,6 +47,15 @@ namespace veng
         void EndTransientCommandBuffer(VkCommandBuffer buffer);
         void CreateUniformBuffers();
         
+        // Textures
+        TextureHandle CreateTexture(gsl::czstring path);
+        TextureHandle CreateImage(glm::ivec2 size, VkBufferUsageFlags usage, VkMemoryPropertyFlags properties);
+        void TransitionImageLayout(VkImage image, VkImageLayout oldLayout, VkImageLayout newLayout);
+        void SetTexture(TextureHandle handle);
+        void CopyBufferToImage(VkBuffer buffer, VkImage image, glm::ivec2 imageSize);
+        void DestroyTexture(TextureHandle handle);
+        VkImageView CreateImageView(VkImage image, VkFormat format);
+        
     private:
         
         // Initialization
@@ -62,9 +72,10 @@ namespace veng
         void CreateCommandPool();
         void CreateCommandBuffers();
         void CreateSignals();
-        void CreateDescriptorSetLayout();
-        void CreateDescriptorPool();
+        void CreateDescriptorSetLayouts();
+        void CreateDescriptorPools();
         void CreateDescriptorSets();
+        void CreateTextureSampler();
         
         void RecreateSwapChain();
         void CleanupSwapChain();
@@ -125,15 +136,19 @@ namespace veng
         VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
         VkRenderPass renderPass = VK_NULL_HANDLE;
         VkPipeline graphicsPipeline = VK_NULL_HANDLE;
-        VkDescriptorSetLayout descriptorSetLayout = VK_NULL_HANDLE;
         
         VkCommandPool commandPool = VK_NULL_HANDLE;
         VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
         
-        VkDescriptorPool descriptorPool = VK_NULL_HANDLE;
-        VkDescriptorSet descriptorSet = VK_NULL_HANDLE;
+        VkDescriptorSetLayout uniformSetLayout = VK_NULL_HANDLE;
+        VkDescriptorPool uniformPool = VK_NULL_HANDLE;
+        VkDescriptorSet uniformSet = VK_NULL_HANDLE;
         BufferHandle uniformBuffer;
         void* uniformBufferLocation;
+        
+        VkDescriptorSetLayout textureSetLayout = VK_NULL_HANDLE;
+        VkDescriptorPool texturePool = VK_NULL_HANDLE;
+        VkSampler textureSampler = VK_NULL_HANDLE;
         
         VkSemaphore imageAvailableSignal = VK_NULL_HANDLE;
         std::vector<VkSemaphore> renderFinishedSignals;

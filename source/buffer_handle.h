@@ -5,8 +5,7 @@ namespace veng
 {
     struct BufferHandle
     {
-        VkBuffer buffer;
-        VkDeviceMemory memory;
-        
+        VkBuffer buffer = VK_NULL_HANDLE;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
     };
 }

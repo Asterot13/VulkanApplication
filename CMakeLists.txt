@@ -85,3 +85,5 @@ file(GLOB_RECURSE ShaderSources CONFIGURE_DEPENDS
 
 add_shaders(VulkanAppShaders ${ShaderSources})
 add_dependencies(VulkanApp VulkanAppShaders)
+
+file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/paving-stones.jpg" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}")
