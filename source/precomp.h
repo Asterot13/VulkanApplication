@@ -10,3 +10,5 @@
 #include <functional>
 #include <optional>
 #include "utilities.h"
+
+#define MAX_BUFFERED_FRAMES (2)

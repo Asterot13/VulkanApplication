@@ -6,6 +6,19 @@
 namespace veng
 {
     class Window;
+
+    struct Frame
+    {
+        VkSemaphore imageAvailableSignal = VK_NULL_HANDLE;
+        VkFence stillRenderingFence = VK_NULL_HANDLE;
+
+        VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
+
+        VkDescriptorSet uniformSet = VK_NULL_HANDLE;
+        BufferHandle uniformBuffer;
+        void* uniformBufferLocation;
+    };
+
     class Graphics final
     {
     
@@ -49,12 +62,12 @@ namespace veng
         
         // Textures
         TextureHandle CreateTexture(gsl::czstring path);
-        TextureHandle CreateImage(glm::ivec2 size, VkBufferUsageFlags usage, VkMemoryPropertyFlags properties);
+        TextureHandle CreateImage(glm::ivec2 size, VkFormat imageFormat, VkBufferUsageFlags usage, VkMemoryPropertyFlags properties);
         void TransitionImageLayout(VkImage image, VkImageLayout oldLayout, VkImageLayout newLayout);
         void SetTexture(TextureHandle handle);
         void CopyBufferToImage(VkBuffer buffer, VkImage image, glm::ivec2 imageSize);
         void DestroyTexture(TextureHandle handle);
-        VkImageView CreateImageView(VkImage image, VkFormat format);
+        VkImageView CreateImageView(VkImage image, VkFormat format, VkImageAspectFlags aspectFlag);
         
     private:
         
@@ -68,6 +81,7 @@ namespace veng
         void CreateImageViews();
         void CreateRenderPass();
         void CreateGraphicsPipeline();
+        void CreateDepthResources();
         void CreateFramebuffers();
         void CreateCommandPool();
         void CreateCommandBuffers();
@@ -76,7 +90,7 @@ namespace veng
         void CreateDescriptorPools();
         void CreateDescriptorSets();
         void CreateTextureSampler();
-        
+
         void RecreateSwapChain();
         void CleanupSwapChain();
         
@@ -130,6 +144,7 @@ namespace veng
         VkExtent2D extent;
         
         std::vector<VkImage> swapChainImages_;
+        std::vector<VkSemaphore> renderFinishedSignals_;
         std::vector<VkImageView> swapChainImageViews_;
         std::vector<VkFramebuffer> swapChainFramebuffers_;
         
@@ -138,21 +153,17 @@ namespace veng
         VkPipeline graphicsPipeline = VK_NULL_HANDLE;
         
         VkCommandPool commandPool = VK_NULL_HANDLE;
-        VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
         
         VkDescriptorSetLayout uniformSetLayout = VK_NULL_HANDLE;
         VkDescriptorPool uniformPool = VK_NULL_HANDLE;
-        VkDescriptorSet uniformSet = VK_NULL_HANDLE;
-        BufferHandle uniformBuffer;
-        void* uniformBufferLocation;
         
         VkDescriptorSetLayout textureSetLayout = VK_NULL_HANDLE;
         VkDescriptorPool texturePool = VK_NULL_HANDLE;
         VkSampler textureSampler = VK_NULL_HANDLE;
-        
-        VkSemaphore imageAvailableSignal = VK_NULL_HANDLE;
-        std::vector<VkSemaphore> renderFinishedSignals;
-        VkFence stillRenderingFence = VK_NULL_HANDLE;
+        TextureHandle depthTexture;
+
+        std::array<Frame, MAX_BUFFERED_FRAMES> frames;
+        std::int32_t currentFrame = 0;
         
         uint32_t currentImageIndex = 0;
         

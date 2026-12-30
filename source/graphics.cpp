@@ -113,8 +113,6 @@ namespace veng
                 vkDestroyDescriptorPool(logicalDevice_, uniformPool, nullptr);
             }
             
-            DestroyBuffer(uniformBuffer);
-            
             if (textureSetLayout != VK_NULL_HANDLE)
             {
                 vkDestroyDescriptorSetLayout(logicalDevice_, textureSetLayout, nullptr);
@@ -124,23 +122,20 @@ namespace veng
             {
                 vkDestroyDescriptorSetLayout(logicalDevice_, uniformSetLayout, nullptr);
             }
-            
-            if (stillRenderingFence != VK_NULL_HANDLE)
+
+            for (Frame& frame : frames)
             {
-                vkDestroyFence(logicalDevice_, stillRenderingFence, nullptr);
-            }
-            
-            for (VkSemaphore semaphore : renderFinishedSignals)
-            {
-                if (semaphore != VK_NULL_HANDLE)
+                DestroyBuffer(frame.uniformBuffer);
+
+                if (frame.stillRenderingFence != VK_NULL_HANDLE)
                 {
-                    vkDestroySemaphore(logicalDevice_, semaphore, nullptr);
+                    vkDestroyFence(logicalDevice_, frame.stillRenderingFence, nullptr);
                 }
-            }
-            
-            if (imageAvailableSignal != VK_NULL_HANDLE)
-            {
-                vkDestroySemaphore(logicalDevice_, imageAvailableSignal, nullptr);
+
+                if (frame.imageAvailableSignal != VK_NULL_HANDLE)
+                {
+                    vkDestroySemaphore(logicalDevice_, frame.imageAvailableSignal, nullptr);
+                }
             }
             
             if (commandPool != VK_NULL_HANDLE)
@@ -192,6 +187,7 @@ namespace veng
         CreateRenderPass();
         CreateDescriptorSetLayouts();
         CreateGraphicsPipeline();
+        CreateDepthResources();
         CreateFramebuffers();
         CreateCommandPool();
         CreateCommandBuffers();
@@ -295,13 +291,13 @@ namespace veng
         // Uniform
         VkDescriptorPoolSize uniformPoolSize = {};
         uniformPoolSize.type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-        uniformPoolSize.descriptorCount = 1;
+        uniformPoolSize.descriptorCount = MAX_BUFFERED_FRAMES;
         
         VkDescriptorPoolCreateInfo uniformPoolCreateInfo = {};
         uniformPoolCreateInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
         uniformPoolCreateInfo.poolSizeCount = 1;
         uniformPoolCreateInfo.pPoolSizes = &uniformPoolSize;
-        uniformPoolCreateInfo.maxSets = 1;
+        uniformPoolCreateInfo.maxSets = MAX_BUFFERED_FRAMES;
         
         VkResult createUniformPoolResult = vkCreateDescriptorPool(logicalDevice_, &uniformPoolCreateInfo, nullptr, &uniformPool);
         if (createUniformPoolResult != VK_SUCCESS)
@@ -335,34 +331,37 @@ namespace veng
     
     void Graphics::CreateDescriptorSets()
     {
-        VkDescriptorSetAllocateInfo descriptorSetAllocateInfo = {};
-        descriptorSetAllocateInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-        descriptorSetAllocateInfo.descriptorPool = uniformPool;
-        descriptorSetAllocateInfo.descriptorSetCount = 1;
-        descriptorSetAllocateInfo.pSetLayouts = &uniformSetLayout;
-        
-        VkResult result = vkAllocateDescriptorSets(logicalDevice_, &descriptorSetAllocateInfo, &uniformSet);
-        if (result != VK_SUCCESS)
+        for (Frame& frame : frames)
         {
-            spdlog::error("Cannot create descriptor set!");
-            std::exit(EXIT_FAILURE);
+            VkDescriptorSetAllocateInfo descriptorSetAllocateInfo = {};
+            descriptorSetAllocateInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+            descriptorSetAllocateInfo.descriptorPool = uniformPool;
+            descriptorSetAllocateInfo.descriptorSetCount = 1;
+            descriptorSetAllocateInfo.pSetLayouts = &uniformSetLayout;
+
+            VkResult result = vkAllocateDescriptorSets(logicalDevice_, &descriptorSetAllocateInfo, &frame.uniformSet);
+            if (result != VK_SUCCESS)
+            {
+                spdlog::error("Cannot create descriptor set!");
+                std::exit(EXIT_FAILURE);
+            }
+
+            VkDescriptorBufferInfo bufferInfo = {};
+            bufferInfo.buffer = frame.uniformBuffer.buffer;
+            bufferInfo.offset = 0;
+            bufferInfo.range = sizeof(UniformTransformations);
+
+            VkWriteDescriptorSet writeDescriptorSet = {};
+            writeDescriptorSet.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            writeDescriptorSet.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+            writeDescriptorSet.dstSet = frame.uniformSet;
+            writeDescriptorSet.dstBinding = 0;
+            writeDescriptorSet.dstArrayElement = 0;
+            writeDescriptorSet.descriptorCount = 1;
+            writeDescriptorSet.pBufferInfo = &bufferInfo;
+
+            vkUpdateDescriptorSets(logicalDevice_, 1, &writeDescriptorSet, 0, nullptr);
         }
-        
-        VkDescriptorBufferInfo bufferInfo = {};
-        bufferInfo.buffer = uniformBuffer.buffer;
-        bufferInfo.offset = 0;
-        bufferInfo.range = sizeof(UniformTransformations);
-        
-        VkWriteDescriptorSet writeDescriptorSet = {};
-        writeDescriptorSet.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        writeDescriptorSet.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-        writeDescriptorSet.dstSet = uniformSet;
-        writeDescriptorSet.dstBinding = 0;
-        writeDescriptorSet.dstArrayElement = 0;
-        writeDescriptorSet.descriptorCount = 1;
-        writeDescriptorSet.pBufferInfo = &bufferInfo;
-        
-        vkUpdateDescriptorSets(logicalDevice_, 1, &writeDescriptorSet, 0, nullptr);
     }
 
     void Graphics::SetupDebugMessenger()
@@ -379,6 +378,14 @@ namespace veng
             spdlog::error("Cannot create debug messenger!");
             return;
         }
+    }
+
+    void Graphics::CreateDepthResources()
+    {
+        VkFormat depthFormat = VK_FORMAT_D32_SFLOAT;
+        depthTexture = CreateImage({extent.width, extent.height}, depthFormat, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+
+        depthTexture.image_view = CreateImageView(depthTexture.image, depthFormat, VK_IMAGE_ASPECT_DEPTH_BIT);
     }
     
 #pragma endregion 
@@ -497,7 +504,15 @@ namespace veng
     bool Graphics::IsDeviceSuitable(VkPhysicalDevice device)
     {
         QueueFamilyIndices families = FindQueueFamilies(device);
-        return families.IsValid() && AreAllDeviceExtensionsSupported(device) && GetSwapChainProperties(device).IsValid();
+
+        VkPhysicalDeviceFeatures supportedFeatures = {};
+        vkGetPhysicalDeviceFeatures(device, &supportedFeatures);
+
+        return families.IsValid()
+            && AreAllDeviceExtensionsSupported(device)
+            && GetSwapChainProperties(device).IsValid()
+            && supportedFeatures.depthBounds
+            && supportedFeatures.depthClamp;
     }
 
     Graphics::QueueFamilyIndices Graphics::FindQueueFamilies(VkPhysicalDevice device)
@@ -584,9 +599,11 @@ namespace veng
             queueInfo.pQueuePriorities = &queuePriority;
             deviceQueueCreateInfos.push_back(queueInfo);
         }
-        
-        VkPhysicalDeviceFeatures requiredPhysicalFeatures = {};
+
         // you can set necessary features
+        VkPhysicalDeviceFeatures requiredPhysicalFeatures = {};
+        requiredPhysicalFeatures.depthBounds = true;
+        requiredPhysicalFeatures.depthClamp = true;
         
         VkDeviceCreateInfo deviceInfo = {};
         deviceInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
@@ -774,9 +791,22 @@ namespace veng
         vkGetSwapchainImagesKHR(logicalDevice_, swapChain_, &actualImageCount, nullptr);
         swapChainImages_.resize(actualImageCount);
         vkGetSwapchainImagesKHR(logicalDevice_, swapChain_, &actualImageCount, swapChainImages_.data());
+
+        // A frame fence does not cover the presentation queue's semaphore wait.
+        VkSemaphoreCreateInfo info = {};
+        info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+        renderFinishedSignals_.resize(actualImageCount);
+        for (VkSemaphore& signal : renderFinishedSignals_)
+        {
+            if (vkCreateSemaphore(logicalDevice_, &info, nullptr, &signal) != VK_SUCCESS)
+            {
+                spdlog::error("Failed to create render-finished semaphore!");
+                std::exit(EXIT_FAILURE);
+            }
+        }
     }
     
-    VkImageView Graphics::CreateImageView(VkImage image, VkFormat format)
+    VkImageView Graphics::CreateImageView(VkImage image, VkFormat format, VkImageAspectFlags aspectFlag)
     {
         VkImageViewCreateInfo imageViewCreateInfo = {};
         imageViewCreateInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
@@ -787,7 +817,7 @@ namespace veng
         imageViewCreateInfo.components.g = VK_COMPONENT_SWIZZLE_IDENTITY;
         imageViewCreateInfo.components.b = VK_COMPONENT_SWIZZLE_IDENTITY;
         imageViewCreateInfo.components.a = VK_COMPONENT_SWIZZLE_IDENTITY;
-        imageViewCreateInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        imageViewCreateInfo.subresourceRange.aspectMask = aspectFlag;
         imageViewCreateInfo.subresourceRange.baseMipLevel = 0;
         imageViewCreateInfo.subresourceRange.levelCount = 1;
         imageViewCreateInfo.subresourceRange.baseArrayLayer = 0;
@@ -811,8 +841,7 @@ namespace veng
         
         for (VkImage image : swapChainImages_)
         {
-            *imageViewIt = CreateImageView(image, surfaceFormat.format);
-            
+            *imageViewIt = CreateImageView(image, surfaceFormat.format, VK_IMAGE_ASPECT_COLOR_BIT);
             ++imageViewIt;
         }
     }
@@ -831,6 +860,7 @@ namespace veng
         
         CreateSwapChain();
         CreateImageViews();
+        CreateDepthResources();
         CreateFramebuffers();
     }
     
@@ -846,6 +876,13 @@ namespace veng
             vkDestroyFramebuffer(logicalDevice_, frameBuffer, nullptr);
         }
         
+        DestroyTexture(depthTexture);
+        for (VkSemaphore signal : renderFinishedSignals_)
+        {
+            vkDestroySemaphore(logicalDevice_, signal, nullptr);
+        }
+        renderFinishedSignals_.clear();
+
         for (VkImageView view : swapChainImageViews_)
         {
             vkDestroyImageView(logicalDevice_, view, nullptr);
@@ -898,18 +935,47 @@ namespace veng
         VkAttachmentReference colorAttachmentReference = {};
         colorAttachmentReference.attachment = 0;
         colorAttachmentReference.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+
+        VkAttachmentDescription depthAttachmentDescription = {};
+        depthAttachmentDescription.format = VK_FORMAT_D32_SFLOAT;
+        depthAttachmentDescription.samples = VK_SAMPLE_COUNT_1_BIT;
+        depthAttachmentDescription.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+        depthAttachmentDescription.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        depthAttachmentDescription.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        depthAttachmentDescription.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        depthAttachmentDescription.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        depthAttachmentDescription.finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+
+        VkAttachmentReference depthAttachmentReference = {};
+        depthAttachmentReference.attachment = 1;
+        depthAttachmentReference.layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
         
         VkSubpassDescription mainSubpass = {};
         mainSubpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
         mainSubpass.colorAttachmentCount = 1;
         mainSubpass.pColorAttachments = &colorAttachmentReference;
+        mainSubpass.pDepthStencilAttachment = &depthAttachmentReference;
+
+        VkSubpassDependency dependency = {};
+        dependency.srcSubpass = VK_SUBPASS_EXTERNAL;
+        dependency.dstSubpass = 0;
+        // All frames share the depth attachment, including late depth writes.
+        dependency.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                                  VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+        dependency.srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        dependency.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
+        dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+
+        std::array<VkAttachmentDescription, 2> attachments = { colorAttachmentDescription, depthAttachmentDescription };
         
         VkRenderPassCreateInfo renderPassInfo = {};
         renderPassInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
-        renderPassInfo.attachmentCount = 1;
-        renderPassInfo.pAttachments = &colorAttachmentDescription;
+        renderPassInfo.attachmentCount = attachments.size();
+        renderPassInfo.pAttachments = attachments.data();
         renderPassInfo.subpassCount = 1;
         renderPassInfo.pSubpasses = &mainSubpass;
+        renderPassInfo.dependencyCount = 1;
+        renderPassInfo.pDependencies = &dependency;
         
         VkResult result = vkCreateRenderPass(logicalDevice_, &renderPassInfo, nullptr, &renderPass);
         if (result != VK_SUCCESS)
@@ -1015,6 +1081,16 @@ namespace veng
         colorBlendState.logicOpEnable = VK_FALSE;
         colorBlendState.attachmentCount = 1;
         colorBlendState.pAttachments = &colorBlendAttachment;
+
+        VkPipelineDepthStencilStateCreateInfo depthStencilInfo = {};
+        depthStencilInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+        depthStencilInfo.depthTestEnable = VK_TRUE;
+        depthStencilInfo.depthWriteEnable = VK_TRUE;
+        depthStencilInfo.depthCompareOp = VK_COMPARE_OP_LESS;
+        depthStencilInfo.depthBoundsTestEnable = VK_TRUE;
+        depthStencilInfo.minDepthBounds = 0.0f;
+        depthStencilInfo.maxDepthBounds = 1.0f;
+        depthStencilInfo.stencilTestEnable = VK_FALSE;
         
         VkPipelineLayoutCreateInfo layoutInfo = {};
         layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
@@ -1047,7 +1123,7 @@ namespace veng
         pipelineCreateInfo.pViewportState = &viewportInfo;
         pipelineCreateInfo.pRasterizationState = &rasterizationInfo;
         pipelineCreateInfo.pMultisampleState = &multisampleInfo;
-        pipelineCreateInfo.pDepthStencilState = nullptr;
+        pipelineCreateInfo.pDepthStencilState = &depthStencilInfo;
         pipelineCreateInfo.pColorBlendState = &colorBlendState;
         pipelineCreateInfo.pDynamicState = &dynamicStateInfo;
         pipelineCreateInfo.layout = pipelineLayout;
@@ -1086,19 +1162,22 @@ namespace veng
 #pragma region DRAWING
     bool Graphics::BeginFrame()
     {
-        vkWaitForFences(logicalDevice_, 1, &stillRenderingFence, VK_TRUE, UINT32_MAX);
+        if (vkWaitForFences(logicalDevice_, 1, &frames[currentFrame].stillRenderingFence, VK_TRUE, UINT64_MAX) != VK_SUCCESS)
+        {
+            throw std::runtime_error("Failed to wait for frame fence!");
+        }
         
-        VkResult acquireNextImageResult = vkAcquireNextImageKHR(logicalDevice_, swapChain_, UINT64_MAX, imageAvailableSignal, VK_NULL_HANDLE, &currentImageIndex);
+        VkResult acquireNextImageResult = vkAcquireNextImageKHR(logicalDevice_, swapChain_, UINT64_MAX, frames[currentFrame].imageAvailableSignal, VK_NULL_HANDLE, &currentImageIndex);
         if (acquireNextImageResult == VK_ERROR_OUT_OF_DATE_KHR)
         {
             // we need to recreate swapchain and linked resources
             RecreateSwapChain();
-            spdlog::error("Failed to acquire swapchain image!");
+            return false;
         }
         
         if (acquireNextImageResult == VK_TIMEOUT || acquireNextImageResult == VK_NOT_READY)
         {
-            spdlog::error("Failed to acquire swapchain image!");
+            return false;
         }
         
         if (acquireNextImageResult != VK_SUCCESS && acquireNextImageResult != VK_SUBOPTIMAL_KHR)
@@ -1107,7 +1186,7 @@ namespace veng
             throw std::runtime_error("Failed to acquire swapchain image!");
         }
         
-        VkResult resetFenceResult = vkResetFences(logicalDevice_, 1, &stillRenderingFence);
+        VkResult resetFenceResult = vkResetFences(logicalDevice_, 1, &frames[currentFrame].stillRenderingFence);
         if (resetFenceResult != VK_SUCCESS)
         {
             spdlog::error("Failed to reset fence!");
@@ -1120,13 +1199,13 @@ namespace veng
     
     void Graphics::SetModelMatrix(glm::mat4 modelMatrix)
     {
-        vkCmdPushConstants(commandBuffer, pipelineLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(glm::mat4), &modelMatrix);
+        vkCmdPushConstants(frames[currentFrame].commandBuffer, pipelineLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(glm::mat4), &modelMatrix);
     }
     
     void Graphics::SetViewProjection(glm::mat4 view, glm::mat4 Projection)
     {
         UniformTransformations transformations(view, Projection);
-        std::memcpy(uniformBufferLocation, &transformations, sizeof(transformations));
+        std::memcpy(frames[currentFrame].uniformBufferLocation, &transformations, sizeof(transformations));
     }
     
     void Graphics::CreateFramebuffers()
@@ -1135,11 +1214,13 @@ namespace veng
         
         for (uint32_t i = 0; i < swapChainImageViews_.size(); i++)
         {
+            std::array<VkImageView, 2> attachments = { swapChainImageViews_[i], depthTexture.image_view };
+
             VkFramebufferCreateInfo framebufferInfo = {};
             framebufferInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
             framebufferInfo.renderPass = renderPass;
-            framebufferInfo.attachmentCount = 1;
-            framebufferInfo.pAttachments = &swapChainImageViews_[i];
+            framebufferInfo.attachmentCount = attachments.size();
+            framebufferInfo.pAttachments = attachments.data();
             framebufferInfo.width = extent.width;
             framebufferInfo.height = extent.height;
             framebufferInfo.layers = 1;
@@ -1177,23 +1258,26 @@ namespace veng
         commandBufferAllocateInfo.commandPool = commandPool;
         commandBufferAllocateInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
         commandBufferAllocateInfo.commandBufferCount = 1;
-        
-        VkResult result = vkAllocateCommandBuffers(logicalDevice_, &commandBufferAllocateInfo, &commandBuffer);
-        if (result != VK_SUCCESS)
+
+        for (Frame& frame : frames)
         {
-            spdlog::error("Failed to create command buffers!");
-            std::exit(EXIT_FAILURE);
+            VkResult result = vkAllocateCommandBuffers(logicalDevice_, &commandBufferAllocateInfo, &frame.commandBuffer);
+            if (result != VK_SUCCESS)
+            {
+                spdlog::error("Failed to create command buffers!");
+                std::exit(EXIT_FAILURE);
+            }
         }
     }
     
     void Graphics::BeginCommands()
     {
-        vkResetCommandBuffer(commandBuffer, 0);
+        vkResetCommandBuffer(frames[currentFrame].commandBuffer, 0);
         
         VkCommandBufferBeginInfo beginInfo = {};
         beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
         
-        VkResult beginResult = vkBeginCommandBuffer(commandBuffer, &beginInfo);
+        VkResult beginResult = vkBeginCommandBuffer(frames[currentFrame].commandBuffer, &beginInfo);
         if (beginResult != VK_SUCCESS)
         {
             spdlog::error("Failed to begin command buffer!");
@@ -1207,24 +1291,27 @@ namespace veng
         renderPassBeginInfo.renderArea.offset = { 0, 0 };
         renderPassBeginInfo.renderArea.extent = extent;
         
-        VkClearValue clearColor = {{{ 0.0f, 0.0f, 0.0f, 1.0f } }};
-        renderPassBeginInfo.clearValueCount = 1;
-        renderPassBeginInfo.pClearValues = &clearColor;
+        std::array<VkClearValue, 2> clearValues{};
+        clearValues[0].color = {{ 0.0f, 0.0f, 0.0f, 1.0f } };
+        clearValues[1].depthStencil = {1.0f, 0};
+
+        renderPassBeginInfo.clearValueCount = clearValues.size();
+        renderPassBeginInfo.pClearValues = clearValues.data();
         
-        vkCmdBeginRenderPass(commandBuffer, &renderPassBeginInfo, VK_SUBPASS_CONTENTS_INLINE);
+        vkCmdBeginRenderPass(frames[currentFrame].commandBuffer, &renderPassBeginInfo, VK_SUBPASS_CONTENTS_INLINE);
         
-        vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, graphicsPipeline);
+        vkCmdBindPipeline(frames[currentFrame].commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, graphicsPipeline);
         VkViewport viewport = GetViewport();
         VkRect2D scissor = GetScissor();
         
-        vkCmdSetViewport(commandBuffer, 0, 1, &viewport);
-        vkCmdSetScissor(commandBuffer, 0, 1, &scissor);
+        vkCmdSetViewport(frames[currentFrame].commandBuffer, 0, 1, &viewport);
+        vkCmdSetScissor(frames[currentFrame].commandBuffer, 0, 1, &scissor);
     }
     
     void Graphics::EndCommands()
     {
-        vkCmdEndRenderPass(commandBuffer);
-        VkResult result = vkEndCommandBuffer(commandBuffer);
+        vkCmdEndRenderPass(frames[currentFrame].commandBuffer);
+        VkResult result = vkEndCommandBuffer(frames[currentFrame].commandBuffer);
         if (result != VK_SUCCESS)
         {
             spdlog::error("Failed to end command buffer!");
@@ -1235,70 +1322,62 @@ namespace veng
     void Graphics::RenderBuffer(BufferHandle handle, uint32_t vertexCount)
     {
         VkDeviceSize offset = 0;
-        vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 1, &uniformSet, 0, nullptr);
-        vkCmdBindVertexBuffers(commandBuffer, 0, 1, &handle.buffer, &offset);
-        vkCmdDraw(commandBuffer, vertexCount, 1, 0, 0);
+        vkCmdBindDescriptorSets(frames[currentFrame].commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 1, &frames[currentFrame].uniformSet, 0, nullptr);
+        vkCmdBindVertexBuffers(frames[currentFrame].commandBuffer, 0, 1, &handle.buffer, &offset);
+        vkCmdDraw(frames[currentFrame].commandBuffer, vertexCount, 1, 0, 0);
     }
-    
+
     void Graphics::RenderIndexedBuffer(BufferHandle vertexBuffer, BufferHandle indexBuffer, uint32_t indexCount)
     {
         VkDeviceSize offset = 0;
-        vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 1, &uniformSet, 0, nullptr);
-        vkCmdBindVertexBuffers(commandBuffer, 0, 1, &vertexBuffer.buffer, &offset);
-        vkCmdBindIndexBuffer(commandBuffer, indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT32);
-        vkCmdDrawIndexed(commandBuffer, indexCount, 1, 0, 0, 0);
+        vkCmdBindDescriptorSets(frames[currentFrame].commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 1, &frames[currentFrame].uniformSet, 0, nullptr);
+        vkCmdBindVertexBuffers(frames[currentFrame].commandBuffer, 0, 1, &vertexBuffer.buffer, &offset);
+        vkCmdBindIndexBuffer(frames[currentFrame].commandBuffer, indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT32);
+        vkCmdDrawIndexed(frames[currentFrame].commandBuffer, indexCount, 1, 0, 0, 0);
     }
     
     void Graphics::CreateSignals()
     {
-        VkSemaphoreCreateInfo createSemaphoreInfo = {};
-        createSemaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
-        
-        if (vkCreateSemaphore(logicalDevice_, &createSemaphoreInfo, nullptr, &imageAvailableSignal) != VK_SUCCESS)
+        for (Frame& frame : frames)
         {
-            spdlog::error("Failed to create imageAvailableSignal!");
-            std::exit(EXIT_FAILURE);
-        }
-        
-        renderFinishedSignals.resize(swapChainImages_.size(), VK_NULL_HANDLE);
-        for (VkSemaphore& semaphore : renderFinishedSignals)
-        {
-            if (vkCreateSemaphore(logicalDevice_, &createSemaphoreInfo, nullptr, &semaphore) != VK_SUCCESS)
+            VkSemaphoreCreateInfo createSemaphoreInfo = {};
+            createSemaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+
+            if (vkCreateSemaphore(logicalDevice_, &createSemaphoreInfo, nullptr, &frame.imageAvailableSignal) != VK_SUCCESS)
             {
-                spdlog::error("Failed to create renderFinishedSigna!");
+                spdlog::error("Failed to create imageAvailableSignal!");
                 std::exit(EXIT_FAILURE);
             }
-        }
-        
-        VkFenceCreateInfo fenceCreateInfo = {};
-        fenceCreateInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-        fenceCreateInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT;
-        
-        if (vkCreateFence(logicalDevice_, &fenceCreateInfo, nullptr, &stillRenderingFence) != VK_SUCCESS)
-        {
-            spdlog::error("Failed to create stillRenderingFence!");
-            std::exit(EXIT_FAILURE);
+
+            VkFenceCreateInfo fenceCreateInfo = {};
+            fenceCreateInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+            fenceCreateInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+
+            if (vkCreateFence(logicalDevice_, &fenceCreateInfo, nullptr, &frame.stillRenderingFence) != VK_SUCCESS)
+            {
+                spdlog::error("Failed to create stillRenderingFence!");
+                std::exit(EXIT_FAILURE);
+            }
         }
     }
     
     void Graphics::EndFrame()
     {
         EndCommands();
-        
-        VkSemaphore renderFinished = renderFinishedSignals[currentImageIndex];
+
         VkPipelineStageFlags stageMask = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
         
         VkSubmitInfo submitInfo = {};
         submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
         submitInfo.waitSemaphoreCount = 1;
-        submitInfo.pWaitSemaphores = &imageAvailableSignal;
+        submitInfo.pWaitSemaphores = &frames[currentFrame].imageAvailableSignal;
         submitInfo.pWaitDstStageMask = &stageMask;
         submitInfo.commandBufferCount = 1;
-        submitInfo.pCommandBuffers = &commandBuffer;
+        submitInfo.pCommandBuffers = &frames[currentFrame].commandBuffer;
         submitInfo.signalSemaphoreCount = 1;
-        submitInfo.pSignalSemaphores = &renderFinished;
+        submitInfo.pSignalSemaphores = &renderFinishedSignals_[currentImageIndex];
         
-        VkResult queueSubmitResult = vkQueueSubmit(graphicsQueue_, 1, &submitInfo, stillRenderingFence);
+        VkResult queueSubmitResult = vkQueueSubmit(graphicsQueue_, 1, &submitInfo, frames[currentFrame].stillRenderingFence);
         if (queueSubmitResult != VK_SUCCESS)
         {
             spdlog::error("Failed to submit command buffer!");
@@ -1308,11 +1387,11 @@ namespace veng
         VkPresentInfoKHR presentInfo = {};
         presentInfo.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
         presentInfo.waitSemaphoreCount = 1;
-        presentInfo.pWaitSemaphores = &renderFinished;
+        presentInfo.pWaitSemaphores = &renderFinishedSignals_[currentImageIndex];
         presentInfo.swapchainCount = 1;
         presentInfo.pSwapchains = &swapChain_;
         presentInfo.pImageIndices = &currentImageIndex;
-        
+
         VkResult queuePresentResult = vkQueuePresentKHR(presentQueue_, &presentInfo);
         if (queuePresentResult == VK_ERROR_OUT_OF_DATE_KHR || queuePresentResult == VK_SUBOPTIMAL_KHR)
         {
@@ -1323,6 +1402,8 @@ namespace veng
             spdlog::error("Failed to present swapchain!");
             throw std::runtime_error("Failed to present swapchain!");
         }
+
+        currentFrame = (currentFrame + 1) % MAX_BUFFERED_FRAMES;
     }
 #pragma endregion 
     
@@ -1525,18 +1606,19 @@ namespace veng
     void Graphics::CreateUniformBuffers()
     {
         VkDeviceSize bufferSize = sizeof(UniformTransformations);
-        uniformBuffer = CreateBuffer(bufferSize, 
-            VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, 
-            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-        
-        VkResult mapResult = vkMapMemory(logicalDevice_, uniformBuffer.memory, 0, bufferSize, 0, &uniformBufferLocation);
-        if (mapResult != VK_SUCCESS)
+        for (Frame& frame : frames)
         {
-            spdlog::error("Failed to map uniform buffer!");
-            throw std::runtime_error("Failed to map uniform buffer!");
+            frame.uniformBuffer = CreateBuffer(bufferSize,
+            VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+
+            VkResult mapResult = vkMapMemory(logicalDevice_, frame.uniformBuffer.memory, 0, bufferSize, 0, &frame.uniformBufferLocation);
+            if (mapResult != VK_SUCCESS)
+            {
+                spdlog::error("Failed to map uniform buffer!");
+                throw std::runtime_error("Failed to map uniform buffer!");
+            }
         }
-        
-        
     }
 #pragma endregion 
     
@@ -1593,12 +1675,12 @@ namespace veng
         
         stbi_image_free(pixelData);
         
-        TextureHandle handle = CreateImage(imageExtents, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        TextureHandle handle = CreateImage(imageExtents, VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
         TransitionImageLayout(handle.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
         CopyBufferToImage(stagingBuffer.buffer, handle.image, imageExtents);
         TransitionImageLayout(handle.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         
-        handle.image_view = CreateImageView(handle.image, VK_FORMAT_R8G8B8A8_SRGB);
+        handle.image_view = CreateImageView(handle.image, VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_ASPECT_COLOR_BIT);
         
         VkDescriptorSetAllocateInfo descriptorSetAllocateInfo = {};
         descriptorSetAllocateInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
@@ -1633,7 +1715,7 @@ namespace veng
         return handle;
     }
     
-    TextureHandle Graphics::CreateImage(glm::ivec2 size, VkBufferUsageFlags usage, VkMemoryPropertyFlags properties)
+    TextureHandle Graphics::CreateImage(glm::ivec2 size, VkFormat imageFormat, VkBufferUsageFlags usage, VkMemoryPropertyFlags properties)
     {
         TextureHandle handle = {};
         
@@ -1647,7 +1729,7 @@ namespace veng
         imageCreateInfo.extent.depth = 1;
         imageCreateInfo.mipLevels = 1;
         imageCreateInfo.arrayLayers = 1;
-        imageCreateInfo.format = VK_FORMAT_R8G8B8A8_SRGB;
+        imageCreateInfo.format = imageFormat;
         imageCreateInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
         imageCreateInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
         imageCreateInfo.samples = VK_SAMPLE_COUNT_1_BIT;
@@ -1700,7 +1782,6 @@ namespace veng
         barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         barrier.image = image;
-        barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
         barrier.subresourceRange.baseArrayLayer = 0;
         barrier.subresourceRange.baseMipLevel = 0;
         barrier.subresourceRange.layerCount = 1;
@@ -1722,6 +1803,22 @@ namespace veng
             barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
             sourceStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
             destinationStage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        }
+        else if (oldLayout == VK_IMAGE_LAYOUT_UNDEFINED && newLayout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
+        {
+            barrier.srcAccessMask = 0;
+            barrier.dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+            sourceStage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+            destinationStage = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
+        }
+
+        if (newLayout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
+        {
+            barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+        }
+        else
+        {
+            barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
         }
         
         vkCmdPipelineBarrier(localCommandBuffer, sourceStage, destinationStage, 0, 0, nullptr, 0, nullptr, 1, &barrier);
@@ -1760,7 +1857,7 @@ namespace veng
     
     void Graphics::SetTexture(TextureHandle handle)
     {
-        vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 1, 1, &handle.set, 0, nullptr);
+        vkCmdBindDescriptorSets(frames[currentFrame].commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 1, 1, &handle.set, 0, nullptr);
     }
     
 #pragma endregion

@@ -28,10 +28,10 @@ std::int32_t main(int argc, char* argv[])
         0, 3, 2, 0, 1, 3
     };
     veng::BufferHandle indexBuffer = graphics.CreateIndexBuffer(indices);
-    
+
+    glm::mat4 rotation = glm::rotate(glm::mat4(1.0f), glm::radians(45.0f), glm::vec3(0.0f, 1.0f, 0.0f));
     glm::mat4 view = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -2.0f));
     glm::mat4 projection = glm::perspective(glm::radians(60.0f), 800.0f / 600.0f, 0.1f, 100.0f);
-    graphics.SetViewProjection(view, projection);
     
     veng::TextureHandle texture = graphics.CreateTexture("paving-stones.jpg");
     
@@ -41,7 +41,11 @@ std::int32_t main(int argc, char* argv[])
         
         if (graphics.BeginFrame())
         {
+            graphics.SetViewProjection(view, projection);
             graphics.SetTexture(texture);
+            graphics.RenderIndexedBuffer(vertexBuffer, indexBuffer, indices.size());
+
+            graphics.SetModelMatrix(rotation);
             graphics.RenderIndexedBuffer(vertexBuffer, indexBuffer, indices.size());
             graphics.EndFrame();
         }
